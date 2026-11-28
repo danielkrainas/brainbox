@@ -527,8 +527,9 @@ async function loadSession() {
   S.profiles = v.profiles;
   S.session = v.session;
   S.assignments = await invoke('get_assignments');
+  S.progress = await invoke('get_progress');
   if (wasAdmin && !isAdmin()) closeOverlay?.();
-  if (S.player && (S.player.preview ? !isAdmin() : S.session.kind !== 'student')) S.player = null;
+  if (S.player && (S.player.preview ? !isAdmin() : S.session.kind !== 'student')) closePlayer();
   if (!wasAdmin && isAdmin()) {
     lastInput = Date.now();
     takePendingLinks();
@@ -602,14 +603,20 @@ async function loadNews() {
 
 // ---------------------------------------------------------------- module player
 
+function closePlayer() {
+  PL.close();
+  S.player = null;
+}
+
 async function openPlayer(id, preview) {
+  if (S.player) closePlayer();
   S.player = { id, preview };
   render();
   try {
     const content = await invoke('load_module', { id });
     if (S.player?.id === id) S.player = { ...S.player, content };
   } catch (e) {
-    if (S.player?.id === id) S.player = null;
+    if (S.player?.id === id) closePlayer();
     toast({ title: "Couldn't open this module", sub: String(e), kind: 'err', ms: 8000 });
   }
   render();
@@ -842,8 +849,11 @@ const actions = {
     await openPlayer(id, true);
   },
   'close-player'() {
-    S.player = null;
+    closePlayer();
     render();
+  },
+  async 'mark-done'() {
+    await PL.report('markDone');
   },
   async 'change-password'() {
     const done = await formModal({
@@ -1128,7 +1138,7 @@ document.addEventListener('error', (e) => {
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (closeOverlay) return closeOverlay();
-    if (S.player && document.fullscreenElement == null) { S.player = null; return render(); }
+    if (S.player && document.fullscreenElement == null) { closePlayer(); return render(); }
     if (S.menuOpen) { S.menuOpen = null; render(); }
   }
   if (isAdmin() && ((e.key === 'k' && (e.ctrlKey || e.metaKey)) || (e.key === '/' && document.activeElement.tagName !== 'INPUT'))) {
@@ -1228,6 +1238,11 @@ listen('sources://add-request', () => {
 
 listen('session://changed', () => loadSession());
 listen('profiles://changed', () => loadSession());
+listen('progress://changed', async () => {
+  S.progress = await invoke('get_progress');
+  PL.refreshStatus();
+  scheduleRender();
+});
 listen('assignments://changed', async () => {
   S.assignments = await invoke('get_assignments');
   scheduleRender();

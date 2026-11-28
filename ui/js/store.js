@@ -31,6 +31,8 @@ export const S = {
   assignments: {},
   // The module player: { id, preview, content? } (content: load_module's result)
   player: null,
+  // studentId -> moduleId -> { status: 'inProgress'|'completed', progress, bestScore, lastScore, attempts, timeSpentSecs, lastOpenedAt, completedAt, ... }
+  progress: {},
   // First-run onboarding form (kept here so re-renders don't lose input).
   onboard: { step: 0, password: '', confirm: '', students: [{ alias: '', firstName: '' }], error: '', busy: false },
 };
@@ -39,6 +41,9 @@ export const isAdmin = () => S.session.kind === 'admin';
 
 /** A student's assignments, newest first. */
 export const assignmentsOf = (studentId) => [...(S.assignments[studentId] || [])].sort((a, b) => b.assignedAt - a.assignedAt);
+/** A student's progress on a module, or null if they haven't opened it. */
+export const progressOf = (studentId, moduleId) => S.progress[studentId]?.[moduleId] || null;
+
 /** Ids of the students a module is assigned to. */
 export const assignedTo = (moduleId) => Object.keys(S.assignments).filter((sid) => S.assignments[sid].some((a) => a.id === moduleId));
 

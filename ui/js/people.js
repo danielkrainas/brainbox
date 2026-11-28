@@ -2,7 +2,7 @@
 // home, and the admin "Family" page. Pure render functions like views.js.
 
 import { icon } from './icons.js';
-import { S, assignmentsOf, catalogModule, source, unavailableReason, multi } from './store.js';
+import { S, assignmentsOf, catalogModule, source, unavailableReason, multi, progressOf } from './store.js';
 import { esc, hashHue, initials, ago } from './util.js';
 import { art } from './views.js';
 import { TYPES, typeChip, typeIcon } from './modules.js';
@@ -110,17 +110,33 @@ function chooser() {
 
 const NEW_FOR = 3 * 86400; // "New" badge for this long after assigning
 
+const pct = (x) => `${Math.round((x || 0) * 100)}%`;
+
+/** "12 min", "1 hr 5 min" */
+function duration(secs) {
+  const m = Math.round((secs || 0) / 60);
+  if (m < 1) return secs ? 'under a minute' : '';
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} hr${m % 60 ? ` ${m % 60} min` : ''}`;
+}
+
 /** An assigned module as a card: the live catalog entry, or its snapshot. */
-function assignedCard(a) {
+function assignedCard(studentId, a) {
   const m = catalogModule(a.id);
+  const p = progressOf(studentId, a.id);
+  const done = p?.status === 'completed';
   const shown = m ? { ...m, name: m.title } : { id: a.id, name: a.title, type: a.type };
-  const fresh = Date.now() / 1000 - a.assignedAt < NEW_FOR;
-  const meta = [m?.subject || a.subject, m?.estimatedMinutes && `${m.estimatedMinutes} min`].filter(Boolean).map(esc).join(' · ');
-  return `<button class="card stu-card${m ? '' : ' unavailable'}" data-action="open-assigned" data-id="${esc(a.id)}">
+  const fresh = !p && Date.now() / 1000 - a.assignedAt < NEW_FOR;
+  const meta = done
+    ? `Done${p.bestScore != null ? ` · ${pct(p.bestScore)}` : ''}`
+    : p?.attempts ? `Best so far ${pct(p.bestScore)}`
+    : [m?.subject || a.subject, m?.estimatedMinutes && `${m.estimatedMinutes} min`].filter(Boolean).map(esc).join(' · ');
+  return `<button class="card stu-card${m ? '' : ' unavailable'}${done ? ' done' : ''}" data-action="open-assigned" data-id="${esc(a.id)}">
     <div class="art-wrap" style="position:relative">
       ${art(shown)}
       <div class="corner">${typeChip(shown, 'glass')}</div>
       ${fresh && m ? '<span class="new-badge">New</span>' : ''}
+      ${done ? `<span class="done-badge" title="Done">${icon('check')}</span>` : ''}
+      ${p && !done && p.progress > 0 ? `<div class="card-prog"><i style="width:${pct(p.progress)}"></i></div>` : ''}
     </div>
     <div class="body">
       <div class="name">${esc(m?.title || a.title)}</div>
@@ -132,20 +148,25 @@ function assignedCard(a) {
 function studentHome() {
   const s = currentStudent();
   const list = assignmentsOf(s.id);
-  const body = list.length
-    ? `<div class="grid">${list.map(assignedCard).join('')}</div>`
-    : `<div class="empty-card">
+  const isDone = (a) => progressOf(s.id, a.id)?.status === 'completed';
+  const todo = list.filter((a) => !isDone(a));
+  const done = list.filter(isDone);
+  const grid = (xs) => `<div class="grid">${xs.map((a) => assignedCard(s.id, a)).join('')}</div>`;
+  const body = !list.length
+    ? `<div class="empty-card">
         <div class="empty-ic">${icon('book')}</div>
         <h3>No modules assigned yet</h3>
         <p>When a grown-up assigns you something to learn, it will show up here.</p>
-      </div>`;
+      </div>`
+    : `${todo.length ? grid(todo) : `<div class="empty-card"><div class="empty-ic">${icon('check')}</div><h3>All done!</h3><p>You've finished everything. Nice work!</p></div>`}
+       ${done.length ? `<div class="section-head stu-done-head"><h2>Done</h2><span class="link" style="cursor:default">${done.length}</span></div>${grid(done)}` : ''}`;
   return `<div class="stu">
       <header class="stu-head">
         <div class="stu-who">${avatar(s, 'lg')}<div><div class="kicker">Signed in</div><h1>Hi, ${esc(displayName(s))}!</h1></div></div>
         <button class="btn ghost" data-action="sign-out">${icon('users')} Switch user</button>
       </header>
       <section class="section">
-        <div class="section-head"><h2>Your modules</h2>${list.length ? `<span class="link" style="cursor:default">${list.length}</span>` : ''}</div>
+        <div class="section-head"><h2>To do</h2>${todo.length ? `<span class="link" style="cursor:default">${todo.length}</span>` : ''}</div>
         ${body}
       </section>
     </div>`;
@@ -194,15 +215,24 @@ export function familyPage() {
 
 // ---------------------------------------------------------------- admin: one student
 
+function progressPill(p) {
+  if (!p) return '<span class="pill prog-none">Not started</span>';
+  if (p.status === 'completed') return `<span class="pill prog-done">${icon('check')} Completed ${esc(ago(p.completedAt).toLowerCase())}</span>`;
+  return `<span class="pill prog-going">In progress${p.progress > 0 ? ` · ${pct(p.progress)}` : ''}</span>`;
+}
+
 function assignmentRow(studentId, a) {
   const m = catalogModule(a.id);
+  const p = progressOf(studentId, a.id);
   const why = unavailableReason(a);
+  const stats = p ? [p.bestScore != null && `best ${pct(p.bestScore)}${p.attempts > 1 ? ` in ${p.attempts} tries` : ''}`, duration(p.timeSpentSecs), `last opened ${ago(p.lastOpenedAt).toLowerCase()}`].filter(Boolean).map(esc).join(' · ') : '';
   const src = source(a.sourceId);
   const sub = [TYPES[a.type]?.label, m?.subject || a.subject, multi() && src?.name, `assigned ${ago(a.assignedAt).toLowerCase()}`].filter(Boolean).map(esc).join(' · ');
   const title = m ? `<a href="#/module/${encodeURIComponent(a.id)}">${esc(m.title)}</a>` : esc(a.title);
   return `<div class="set-row asg-row${m ? '' : ' off'}">
     ${typeIcon(m || a)}
-    <div class="l"><div class="t">${title}</div><div class="d">${sub}${why ? `<br><span class="warn-text">${esc(why)}</span>` : ''}</div></div>
+    <div class="l"><div class="t">${title}</div><div class="d">${sub}${stats ? `<br>${stats}` : ''}${why ? `<br><span class="warn-text">${esc(why)}</span>` : ''}</div></div>
+    ${progressPill(p)}
     <div class="row-acts"><button class="btn sm ghost" data-action="unassign" data-sid="${esc(studentId)}" data-mid="${esc(a.id)}">Unassign</button></div>
   </div>`;
 }
@@ -213,10 +243,11 @@ export function studentPage(id) {
     return `<div class="page"><div class="empty"><h3>Student not found</h3><p>This profile may have been removed.</p><a class="btn ghost" href="#/family">Back to Family</a></div></div>`;
   }
   const list = assignmentsOf(s.id);
+  const completed = list.filter((a) => progressOf(s.id, a.id)?.status === 'completed').length;
   return `<div class="page settings">
     <div class="page-head">
       <div class="stu-who">${avatar(s, 'lg')}<div><div class="kicker"><a href="#/family">Family</a></div><h1>${esc(s.alias)}</h1>
-        ${s.firstName ? `<div class="sub">${esc(s.firstName)}</div>` : ''}</div></div>
+        <div class="sub">${[s.firstName, list.length ? `${completed} of ${list.length} completed` : ''].filter(Boolean).map(esc).join(' · ')}</div></div></div>
       <div class="row-acts">
         <button class="btn ghost" data-action="edit-student" data-id="${esc(s.id)}">Edit</button>
         <button class="btn primary" data-action="assign-student" data-id="${esc(s.id)}">${icon('plus')} Assign modules</button>
@@ -224,9 +255,6 @@ export function studentPage(id) {
     </div>
     <section class="set-group"><h2>Assigned modules</h2>
       ${list.length ? list.map((a) => assignmentRow(s.id, a)).join('') : `<div class="set-empty">No modules assigned yet. Use <b>Assign modules</b> to pick some from your catalogs.</div>`}
-    </section>
-    <section class="set-group"><h2>Progress</h2>
-      <div class="set-empty">No progress yet. Progress appears here once ${esc(displayName(s))} starts working on modules.</div>
     </section>
   </div>`;
 }

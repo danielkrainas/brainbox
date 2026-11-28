@@ -6,7 +6,7 @@
 // that changes while it's open is done here, on the live DOM, by mount().
 
 import { icon } from './icons.js';
-import { S } from './store.js';
+import { S, progressOf } from './store.js';
 import { esc } from './util.js';
 import { typeChip } from './modules.js';
 
@@ -22,7 +22,9 @@ export function playerScreen() {
     <header class="pl-bar">
       ${backButton()}
       <div class="pl-title">${typeChip(m)}<h1>${esc(m.title)}</h1></div>
-      <div class="pl-right"><div class="pl-progress" data-pl-progress hidden><i></i></div><span class="pl-status" data-pl-status></span>${p.preview ? '<span class="chip">Preview</span>' : ''}</div>
+      <div class="pl-right"><div class="pl-progress" data-pl-progress hidden><i></i></div><span class="pl-status" data-pl-status></span>
+        ${!p.preview && m.completion?.mode === 'manual' ? `<button class="btn primary" data-action="mark-done" data-pl-done hidden>${icon('check')} I'm done</button>` : ''}
+        ${p.preview ? '<span class="chip">Preview</span>' : ''}</div>
     </header>
     <div class="pl-body">${body(p.content)}</div>
   </div>`;
@@ -57,6 +59,57 @@ function body(c) {
     default:
       return `<div class="scr-center"><div class="pl-card"><div class="empty-ic">${icon('sparkle')}</div>
         <h2>Coming soon</h2><p>Brainbox can't run this kind of module yet.</p></div></div>`;
+  }
+}
+
+// ---------------------------------------------------------------- reporting
+
+/** The open module, for reporting: { id, openedAt, lastTime, finished, lastProgress }. */
+let session = null;
+
+/** Tell the backend what happened (students only; previews aren't recorded). */
+export function report(kind, extra = {}) {
+  if (!session || S.player?.preview || S.player?.id !== session.id) return Promise.resolve();
+  return T.core.invoke('record_progress', { id: session.id, report: { kind, ...extra } }).catch((e) => {
+    T.core.invoke('log_ui', { level: 'warn', message: `record_progress ${kind} failed: ${e}` }).catch(() => {});
+  });
+}
+
+function finished(extra = {}) {
+  if (session?.finished) return;
+  if (session && extra.score == null) session.finished = true;
+  report('finished', extra);
+}
+
+function reportProgress(value) {
+  if (!session || value < session.lastProgress + 0.05) return;
+  session.lastProgress = value;
+  report('progress', { value });
+}
+
+/** Call before the player closes: records the time spent. */
+export function close() {
+  if (!session) return;
+  const secs = Math.round((Date.now() - session.lastTime) / 1000);
+  if (secs > 0) report('time', { secs });
+  session = null;
+}
+
+/** Show the stored progress in the player bar (after any progress change). */
+export function refreshStatus() {
+  const root = document.querySelector('.player');
+  if (!root || !S.player || S.player.preview || S.session.kind !== 'student') return;
+  const p = progressOf(S.session.id, S.player.id);
+  const status = root.querySelector('[data-pl-status]');
+  const done = root.querySelector('[data-pl-done]');
+  if (done) done.hidden = p?.status === 'completed';
+  if (!status) return;
+  if (p?.status === 'completed') {
+    const score = p.bestScore != null ? ` · best ${Math.round(p.bestScore * 100)}%` : '';
+    status.innerHTML = `${icon('check')} Completed${score}`;
+    status.classList.add('done');
+  } else if (p?.attempts) {
+    status.textContent = `Best so far: ${Math.round((p.bestScore || 0) * 100)}%`;
   }
 }
 
@@ -231,13 +284,15 @@ function onModuleMessage(root, d) {
     const v = Math.max(0, Math.min(1, d.value));
     bar.hidden = false;
     bar.querySelector('i').style.width = `${v * 100}%`;
+    reportProgress(v);
   }
   if (d.type === 'complete') {
     bar.hidden = false;
     bar.querySelector('i').style.width = '100%';
-    const score = typeof d.score === 'number' ? ` · ${Math.round(Math.max(0, Math.min(1, d.score)) * 100)}%` : '';
-    status.innerHTML = `${icon('check')} Finished${score}`;
+    const score = typeof d.score === 'number' && isFinite(d.score) ? Math.max(0, Math.min(1, d.score)) : null;
+    status.innerHTML = `${icon('check')} Finished${score != null ? ` · ${Math.round(score * 100)}%` : ''}`;
     status.classList.add('done');
+    finished(score != null ? { score } : {});
   }
 }
 
@@ -246,6 +301,26 @@ export function mount(root) {
   // Take focus so Escape/space work straight away (the button that opened
   // the player is gone from the page).
   root.querySelector('.player')?.focus({ preventScroll: true });
+
+  close();
+  if (S.player?.content && !S.player.preview) {
+    session = { id: S.player.id, openedAt: Date.now(), lastTime: Date.now(), finished: false, lastProgress: 0 };
+    report('opened');
+    refreshStatus();
+  }
+
+  // Articles finish when the end has been on screen (after a few seconds,
+  // so opening a short article isn't "reading" it).
+  const end = root.querySelector('[data-pl-end]');
+  if (end && session) {
+    const s = session;
+    const io = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      io.disconnect();
+      setTimeout(() => { if (session === s) finished(); }, Math.max(0, 5000 - (Date.now() - s.openedAt)));
+    });
+    io.observe(end);
+  }
 
   quiz = null;
   const qel = root.querySelector('[data-quiz]');
@@ -264,6 +339,8 @@ export function mount(root) {
   }
   const video = root.querySelector('.pl-video video');
   if (video) {
+    video.addEventListener('timeupdate', () => { if (video.duration) reportProgress(video.currentTime / video.duration); });
+    video.addEventListener('ended', () => finished());
     video.addEventListener('error', () => {
       const code = video.error?.code;
       T.core.invoke('log_ui', { level: 'warn', message: `video failed (code ${code}): ${video.currentSrc}` }).catch(() => {});

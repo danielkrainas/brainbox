@@ -10,6 +10,7 @@ mod location;
 mod module;
 mod news;
 mod profiles;
+mod progress;
 mod quiz;
 mod runner;
 mod selfupdate;
@@ -444,7 +445,11 @@ fn remove_student(app: AppHandle, id: String) -> Result<()> {
     st.update_assignments(&app, |a| {
         a.remove_student(&id);
         Ok(())
-    })
+    })?;
+    st.progress.lock().unwrap().remove(&id);
+    remove_if_exists(&st.paths.progress_file(&id))?;
+    let _ = app.emit("progress://changed", ());
+    Ok(())
 }
 
 // ---------------------------------------------------------------- assignments
@@ -526,8 +531,7 @@ fn remove_if_exists(path: &std::path::Path) -> Result<()> {
 }
 
 /// Recovery for a lost admin password: erase every profile, all
-/// assignments (and, once they
-/// exist, progress) so Brainbox can be set up again.
+/// assignments and all progress, so Brainbox can be set up again.
 /// Catalogs and the module cache are kept. Deliberately needs no password;
 /// `confirm` must be "RESET" so it can't happen by accident.
 #[tauri::command]
@@ -539,8 +543,13 @@ fn reset_local_data(app: AppHandle, confirm: String) -> Result<()> {
     {
         let mut profiles = st.profiles.lock().unwrap();
         let mut assignments = st.assignments.lock().unwrap();
+        let mut progress = st.progress.lock().unwrap();
         // Profile-scoped data first, the profiles themselves last: if this
         // fails partway, the admin password still works.
+        match std::fs::remove_dir_all(&st.paths.progress_dir) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => progress.clear(),
+        }
         remove_if_exists(&st.paths.assignments_file)?;
         *assignments = Assignments::default();
         remove_if_exists(&st.paths.profiles_file)?;
@@ -550,6 +559,7 @@ fn reset_local_data(app: AppHandle, confirm: String) -> Result<()> {
     log::warn!("local profiles were reset");
     let _ = app.emit("profiles://changed", ());
     let _ = app.emit("assignments://changed", ());
+    let _ = app.emit("progress://changed", ());
     set_session(&app, Session::None);
     Ok(())
 }
@@ -637,7 +647,47 @@ async fn submit_quiz(app: AppHandle, id: String, responses: HashMap<String, serd
     if m.kind != module::ModuleKind::Quiz {
         return Err(Error::msg("This module isn't a quiz."));
     }
-    Ok(load_quiz(&app, &entry).await?.score(&responses))
+    let result = load_quiz(&app, &entry).await?.score(&responses);
+    record(&app, &id, &m, progress::Report::Finished { score: Some(result.score) })?;
+    Ok(result)
+}
+
+/// Record a report for the signed-in student. Admin previews aren't
+/// recorded (returns `None`).
+fn record(app: &AppHandle, id: &str, m: &module::Module, report: progress::Report) -> Result<Option<progress::ModuleProgress>> {
+    let st = state(app);
+    let student = match &*st.session.lock().unwrap() {
+        Session::Student { id } => id.clone(),
+        _ => return Ok(None),
+    };
+    let catalog_url = st.find_module(id).map(|(_, _, url)| url).unwrap_or_default();
+    let subject = progress::Subject { key: id, module: m, catalog_url: &catalog_url };
+    st.record_progress(app, &student, &subject, report).map(Some)
+}
+
+/// The player reporting what happened (see `progress::Report`).
+#[tauri::command]
+fn record_progress(app: AppHandle, id: String, report: progress::Report) -> Result<Option<progress::ModuleProgress>> {
+    check_can_open(&app, &id)?;
+    let (m, _, _, _) = open_module(&app, &id)?;
+    record(&app, &id, &m, report)
+}
+
+/// Progress the signed-in user may see (student id -> module key ->
+/// progress): everyone's for an admin, their own for a student.
+#[tauri::command]
+fn get_progress(app: AppHandle) -> std::collections::BTreeMap<String, std::collections::BTreeMap<String, progress::ModuleProgress>> {
+    let st = state(&app);
+    let timeout = lock_timeout(&st);
+    let mut session = st.session.lock().unwrap();
+    session.expire_if_idle(timeout);
+    let all = st.progress.lock().unwrap();
+    let pick = |id: &String| (id.clone(), all.get(id).map(|p| p.modules.clone()).unwrap_or_default());
+    match &*session {
+        Session::Admin { .. } => all.keys().map(pick).collect(),
+        Session::Student { id } => [pick(id)].into_iter().collect(),
+        Session::None => Default::default(),
+    }
 }
 
 // ---------------------------------------------------------------- launcher self-update
@@ -816,6 +866,20 @@ fn migrate_single_catalog(paths: &Paths, list: &mut SourceList, library: &mut Li
     }
 }
 
+/// Every `progress/<studentId>.json`.
+fn load_progress(dir: &std::path::Path) -> std::collections::BTreeMap<String, progress::StudentProgress> {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            let id = name.strip_suffix(".json")?.to_string();
+            Some((id, progress::StudentProgress::load(&e.path())))
+        })
+        .collect()
+}
+
 fn init_state(app: &AppHandle) -> Result<AppState> {
     let data = app.path().app_data_dir()?;
     let paths = Paths {
@@ -826,6 +890,7 @@ fn init_state(app: &AppHandle) -> Result<AppState> {
         sources_file: data.join("sources.json"),
         profiles_file: data.join(profiles::FILE_NAME),
         assignments_file: data.join(assignments::FILE_NAME),
+        progress_dir: data.join(progress::DIR),
         data,
     };
     for d in [&paths.data, &paths.games, &paths.downloads, &paths.cache] {
@@ -872,6 +937,7 @@ fn init_state(app: &AppHandle) -> Result<AppState> {
     let mut library = Library::load(&paths.library_file);
     let profiles = ProfileStore::load(&paths.profiles_file);
     let assignments = Assignments::load(&paths.assignments_file);
+    let progress = load_progress(&paths.progress_dir);
     migrate_single_catalog(&paths, &mut sources, &mut library);
 
     Ok(AppState {
@@ -892,6 +958,7 @@ fn init_state(app: &AppHandle) -> Result<AppState> {
         session: Mutex::new(Session::None),
         attempts: Mutex::new(Default::default()),
         assignments: Mutex::new(assignments),
+        progress: Mutex::new(progress),
     })
 }
 
@@ -1046,6 +1113,8 @@ pub fn run() {
             unassign_modules,
             load_module,
             submit_quiz,
+            record_progress,
+            get_progress,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Brainbox")

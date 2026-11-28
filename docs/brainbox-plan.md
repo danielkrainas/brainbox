@@ -11,8 +11,8 @@ patterns. Update it as slices land.
 | 1 | Rename to Brainbox; local profile store; first-run onboarding; chooser; student home stub; admin Family page | **done** |
 | 2 | Catalog model → learning modules (`modules[]`); module manifest; admin Modules browser + module page; demo catalogs rewritten | **done** |
 | 3 | Assignments (admin assigns modules to students) + student dashboard listing assigned modules | **done** |
-| 4 | Module runtime: article (markdown/HTML), video, quiz, sandboxed HTML, external; record progress | next |
-| 5 | Admin progress dashboard (all / per student, expandable detail, empty states) | |
+| 4 | Module runtime: article (markdown/HTML), video, quiz, sandboxed HTML, external; record progress | **done** |
+| 5 | Admin progress dashboard (all / per student, expandable detail, empty states) | next |
 | 6 | Remove game-only code: installer, runner process mode, kept versions, downloads page, "Your games" sidebar | |
 | 7 | Backup export/restore of the local store; optional anonymous progress events to a configured endpoint | |
 | — | Docs pass: README, DESIGN.md, tools/*.py, release workflow artefact names | |
@@ -23,13 +23,13 @@ patterns. Update it as slices land.
 |------|-------|----------|
 | `profiles.json` | `profiles.rs` | admin password hash, students, profile settings |
 | `assignments.json` | `assignments.rs` | `{ students: { studentId: [{ id, sourceId, moduleId, catalogUrl, assignedAt, title, type, subject }] } }` |
-| `progress/<studentId>.json` | slice 4 | per-module attempts, completion, score, timestamps |
+| `progress/<studentId>.json` | `progress.rs` | `{ modules: { key: { status, progress, attempts, lastScore, bestScore, timeSpentSecs, … } }, events: [{ id, at, kind, moduleId, catalogUrl, score, completion }] }` |
 | `sources.json`, `cache/` | unchanged from Toybox | followed catalogs + offline copies |
 | `library.json`, `games/`, `downloads/` | Toybox legacy | removed in slice 6 |
 
 `reset_local_data` (forgot-password recovery) must delete every
-profile-scoped file above. It removes `assignments.json` then
-`profiles.json`; add progress files there when they land.
+profile-scoped file above. It removes `progress/`, then
+`assignments.json`, then `profiles.json`.
 
 Assignments keep a snapshot (title, type, subject) refreshed on every
 catalog change, so a student's list stays readable while a catalog is
@@ -90,9 +90,10 @@ One `type` and `entry` per module for now. If multi-step modules (read, then
 quiz) are wanted later, add an optional `steps[]` rather than overloading
 `entry`.
 
-### Draft runtime formats (finalised in slice 4)
+### Runtime formats
 
-Quiz (`type: "quiz"`, see `examples/make-demo.py`):
+Quiz (`type: "quiz"`, `src-tauri/src/quiz.rs`). Text answers ignore case and
+spacing; the player never receives answers until the attempt is submitted:
 
 ```json
 { "title": "…", "shuffle": false, "questions": [
@@ -105,6 +106,27 @@ Quiz (`type: "quiz"`, see `examples/make-demo.py`):
 HTML modules report to the shell with
 `parent.postMessage({ brainbox: 1, type, ... }, '*')` where `type` is
 `ready`, `progress` (`value` 0-1) or `complete` (optional `score` 0-1).
+
+## Module runtime (slice 4)
+
+- **Serving:** `bbmod://localhost/<sourceId>/<moduleId>/<path>` (Windows:
+  `http://bbmod.localhost/…`) maps to the folder the module's entry is in;
+  requests can't leave it. Local files support Range requests. Remote files
+  are network-first with a copy in `cache/modules/` for offline use (per
+  file, once opened). Whole-module bundle downloads for offline use are a
+  later option (the old installer could be repurposed).
+- **Articles:** markdown via pulldown-cmark; all article HTML is sanitised
+  with ammonia before entering the shell's page.
+- **HTML modules:** `<iframe sandbox="allow-scripts">` (opaque origin) plus a
+  response CSP that allows only `bbmod:`. Verified with a probe module: no
+  Tauri globals, no parent/storage access, no network or IPC.
+- **Video:** `<video>` on bbmod (local) or the remote URL. On Linux it
+  depends on the system's GStreamer codecs (gst-plugins-good / -libav);
+  without them the player says the video can't play here. Publish H.264/AAC
+  MP4 for the widest support.
+- **Progress:** the player reports `opened`, `progress`, `finished` (with
+  score), `markDone` and `time`; `progress.rs` applies the module's
+  completion rule. Admin previews are never recorded.
 
 ## Divergences from Toybox
 

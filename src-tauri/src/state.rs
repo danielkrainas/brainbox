@@ -16,6 +16,7 @@ use crate::installer::Progress;
 use crate::library::{split_key, Library};
 use crate::location::Location;
 use crate::profiles::ProfileStore;
+use crate::progress::{ModuleProgress, Report, StudentProgress, Subject};
 use crate::selfupdate::Updater;
 use crate::session::{Attempts, Session};
 use crate::sources::SourceList;
@@ -31,12 +32,18 @@ pub struct Paths {
     pub profiles_file: PathBuf,
     /// Which modules each student is assigned (see `assignments`).
     pub assignments_file: PathBuf,
+    /// `<studentId>.json` per student (see `progress`).
+    pub progress_dir: PathBuf,
 }
 
 impl Paths {
     /// Games from one catalog install under `games/<sourceId>/`.
     pub fn source_games(&self, source_id: &str) -> PathBuf {
         self.games.join(source_id)
+    }
+
+    pub fn progress_file(&self, student_id: &str) -> PathBuf {
+        self.progress_dir.join(format!("{student_id}.json"))
     }
 
     /// The cached copy of a source's catalog.
@@ -103,6 +110,8 @@ pub struct AppState {
     pub session: Mutex<Session>,
     pub attempts: Mutex<Attempts>,
     pub assignments: Mutex<Assignments>,
+    /// Progress of every student, by student id.
+    pub progress: Mutex<std::collections::BTreeMap<String, StudentProgress>>,
 }
 
 impl AppState {
@@ -139,6 +148,19 @@ impl AppState {
         *store = next;
         drop(store);
         let _ = app.emit("assignments://changed", ());
+        Ok(out)
+    }
+
+    /// Record what happened in a module for a student, persist it, and
+    /// notify the UI.
+    pub fn record_progress(&self, app: &AppHandle, student_id: &str, s: &Subject, report: Report) -> Result<ModuleProgress> {
+        let mut all = self.progress.lock().unwrap();
+        let mut mine = all.get(student_id).cloned().unwrap_or_default();
+        let out = mine.apply(s, report)?.clone();
+        mine.save(&self.paths.progress_file(student_id))?;
+        all.insert(student_id.to_string(), mine);
+        drop(all);
+        let _ = app.emit("progress://changed", ());
         Ok(out)
     }
 

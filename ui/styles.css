@@ -880,3 +880,18 @@ body[data-mode="screen"] .nav-arrows { display: none; }
 .qr-body { margin: 6px 0 0 34px; color: var(--text-dim); font-size: 14px; display: flex; flex-direction: column; gap: 3px; }
 .qr-body b { color: var(--text); }
 .qr-explain { margin-top: 4px; font-style: italic; }
+
+/* Progress */
+.stu-card .card-prog { position: absolute; left: 0; right: 0; bottom: 0; z-index: 4; height: 6px; background: rgb(0 0 0 / .45); }
+.stu-card .card-prog i { display: block; height: 100%; background: var(--accent); }
+.stu-card .done-badge { position: absolute; z-index: 4; top: 10px; right: 10px; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--play); color: #fff; box-shadow: 0 4px 12px rgb(0 0 0 / .3); }
+.stu-card .done-badge .ic { width: 17px; height: 17px; stroke-width: 3; }
+.stu-card.done .art { filter: saturate(.6) brightness(.85); }
+.stu-done-head { margin-top: 40px; }
+.pill.prog-none, .pill.prog-going, .pill.prog-done { padding: 4px 10px; border-radius: 99px; font-size: 12px; white-space: nowrap; }
+.pill.prog-none::before, .pill.prog-going::before, .pill.prog-done::before { display: none; }
+.pill.prog-none { background: var(--surface-3); color: var(--text-faint); }
+.pill.prog-going { background: rgb(var(--accent-rgb) / .14); color: var(--accent-hover); }
+.pill.prog-done { background: rgb(47 179 107 / .16); color: var(--play-hover); }
+.pill.prog-done .ic { width: 13px; height: 13px; }
