@@ -4,34 +4,34 @@ mod catalogs;
 mod config;
 mod content;
 mod error;
-mod installer;
-mod library;
+mod download;
 mod location;
 mod module;
 mod news;
 mod profiles;
 mod progress;
 mod quiz;
-mod runner;
 mod selfupdate;
 mod session;
+mod settings;
 mod sources;
 mod state;
 mod support;
+mod util;
 
 use std::collections::HashMap;
 use std::sync::{Mutex, RwLock};
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, RunEvent};
 use tauri_plugin_opener::OpenerExt;
 
 use assignments::{Assignment, Assignments};
 use catalogs::{AddRequest, CatalogView, Preview};
 use error::{Error, Result};
-use installer::Progress;
-use library::{write_atomic, Library, Settings};
+use settings::Settings;
+use util::write_atomic;
 use location::{resolve_image, Location};
 use news::NewsItem;
 use profiles::{NewStudent, ProfileStore, ProfilesView, StudentView};
@@ -52,7 +52,6 @@ struct ConfigView {
     logo: Option<String>,
     catalog_url: Option<String>,
     allow_adding_catalogs: bool,
-    keep_branding: bool,
     /// The `brainbox://` scheme, for showing example links.
     protocol: &'static str,
     rss_url: Option<String>,
@@ -64,31 +63,10 @@ struct ConfigView {
     platform: &'static str,
     app_version: String,
     data_dir: String,
-    games_dir: String,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct LibraryView {
-    library: Library,
-    running: Vec<RunningView>,
-    jobs: Vec<Progress>,
-}
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct RunningView {
-    game_id: String,
-    version: Option<String>,
-}
 
-/// Pre-multi-catalog cache metadata (cache/catalog.meta.json).
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct LegacyCacheMeta {
-    source: String,
-    fetched_at: u64,
-}
 
 // ---------------------------------------------------------------- commands
 
@@ -102,7 +80,6 @@ fn get_config(app: AppHandle) -> ConfigView {
         logo: resolve_image(&cfg.config.logo, cfg.base.as_ref()),
         catalog_url: cfg.catalog_location().map(|l| l.map(|l| l.display()).unwrap_or(cfg.config.catalog_url.clone())),
         allow_adding_catalogs: cfg.config.allows_adding(),
-        keep_branding: cfg.config.keep_branding,
         protocol: catalogs::PROTOCOL,
         rss_url: cfg.rss_location().and_then(|r| r.ok()).map(|l| l.display()),
         update_url: cfg.update_location().and_then(|r| r.ok()).map(|l| l.display()),
@@ -110,14 +87,13 @@ fn get_config(app: AppHandle) -> ConfigView {
         source: cfg.source.clone(),
         user_config_path: config::user_config_path(&app).map(|p| p.display().to_string()),
         warnings: cfg.warnings.clone(),
-        platform: catalog::current_platform(),
+        platform: std::env::consts::OS,
         app_version: app.package_info().version.to_string(),
         data_dir: st.paths.data.display().to_string(),
-        games_dir: st.paths.games.display().to_string(),
     }
 }
 
-/// Games from every enabled catalog, plus the catalogs themselves.
+/// Modules from every enabled catalog, plus the catalogs themselves.
 /// `refresh` re-checks them all (`source` limits that to one).
 #[tauri::command]
 async fn get_catalog(app: AppHandle, refresh: bool, source: Option<String>) -> CatalogView {
@@ -195,110 +171,18 @@ async fn get_news(app: AppHandle) -> Result<Vec<NewsItem>> {
     }
 }
 
-#[tauri::command]
-fn get_library(app: AppHandle) -> LibraryView {
-    let st = state(&app);
-    let library = st.library.lock().unwrap().clone();
-    let running = st
-        .running
-        .lock()
-        .unwrap()
-        .iter()
-        .map(|(id, r)| RunningView { game_id: id.clone(), version: r.version().map(str::to_string) })
-        .collect();
-    let jobs = st.jobs.lock().unwrap().values().map(|j| j.progress.clone()).collect();
-    LibraryView { library, running, jobs }
-}
 
-#[tauri::command]
-fn add_to_library(app: AppHandle, id: String) -> Result<()> {
-    state(&app).require_admin(&app)?;
-    let st = state(&app);
-    st.require_game(&id)?;
-    st.update_library(&app, |lib| {
-        lib.entry(&id);
-    })?;
-    catalogs::snapshot_library(&app);
-    Ok(())
-}
 
-#[tauri::command]
-fn remove_from_library(app: AppHandle, id: String) -> Result<()> {
-    state(&app).require_admin(&app)?;
-    installer::uninstall(&app, &id)?;
-    state(&app).update_library(&app, |lib| {
-        lib.games.remove(&id);
-    })
-}
 
-#[tauri::command]
-fn install_game(app: AppHandle, id: String) -> Result<()> {
-    state(&app).require_admin(&app)?;
-    selfupdate::require_current(&app)?;
-    installer::start(&app, &id)
-}
 
-#[tauri::command]
-fn cancel_install(app: AppHandle, id: String) {
-    installer::cancel(&app, &id)
-}
 
-#[tauri::command]
-fn uninstall_game(app: AppHandle, id: String) -> Result<()> {
-    state(&app).require_admin(&app)?;
-    installer::uninstall(&app, &id)
-}
 
-// async: creating a window from a sync (main-thread) command deadlocks on Windows.
-#[tauri::command]
-async fn launch_game(app: AppHandle, id: String, version: Option<String>) -> Result<()> {
-    selfupdate::require_current(&app)?;
-    runner::launch(&app, &id, version.as_deref())
-}
 
-#[tauri::command]
-fn set_keep_versions(app: AppHandle, id: String, keep: bool) -> Result<()> {
-    state(&app).require_admin(&app)?;
-    state(&app).update_library(&app, |lib| lib.entry(&id).keep_versions = keep)
-}
 
-#[tauri::command]
-fn set_keep_limit(app: AppHandle, id: String, limit: Option<u32>) -> Result<()> {
-    state(&app).require_admin(&app)?;
-    installer::set_keep_limit(&app, &id, limit)
-}
 
-#[tauri::command]
-fn delete_all_versions(app: AppHandle, id: String) -> Result<()> {
-    state(&app).require_admin(&app)?;
-    installer::delete_all_versions(&app, &id)
-}
 
-#[tauri::command]
-fn delete_version(app: AppHandle, id: String, version: String) -> Result<()> {
-    state(&app).require_admin(&app)?;
-    installer::delete_version(&app, &id, &version)
-}
 
-#[tauri::command]
-fn stop_game(app: AppHandle, id: String) -> Result<()> {
-    runner::stop(&app, &id)
-}
 
-#[tauri::command]
-fn set_settings(app: AppHandle, settings: Settings) -> Result<()> {
-    state(&app).require_admin(&app)?;
-    let enable_auto = settings.auto_update;
-    let enable_launcher = settings.auto_update_launcher;
-    state(&app).update_library(&app, |lib| lib.settings = settings)?;
-    if enable_auto {
-        installer::run_auto_updates(&app);
-    }
-    if enable_launcher && selfupdate::status(&app).phase == selfupdate::Phase::Available {
-        spawn_launcher_check(&app);
-    }
-    Ok(())
-}
 
 // ---------------------------------------------------------------- profiles & session
 
@@ -601,7 +485,7 @@ fn open_module(app: &AppHandle, id: &str) -> Result<(module::Module, location::L
     let st = state(app);
     let (m, base) = st.module_and_base(id).ok_or_else(|| Error::msg("This module isn't available right now. Its catalog may be offline or turned off."))?;
     let entry = m.entry_location(Some(&base))?;
-    let source_id = library::split_key(id).map(|(s, _)| s.to_string()).unwrap_or_default();
+    let source_id = util::split_key(id).map(|(s, _)| s.to_string()).unwrap_or_default();
     Ok((m, base, entry, source_id))
 }
 
@@ -614,6 +498,7 @@ async fn load_quiz(app: &AppHandle, entry: &location::Location) -> Result<quiz::
 /// student opening one of their assignments.
 #[tauri::command]
 async fn load_module(app: AppHandle, id: String) -> Result<ModuleContent> {
+    selfupdate::require_current(&app)?;
     check_can_open(&app, &id)?;
     let (m, base_loc, entry, source_id) = open_module(&app, &id)?;
     let view = module::ModuleView::from_module(&m, Some(&base_loc), &source_id);
@@ -690,12 +575,32 @@ fn get_progress(app: AppHandle) -> std::collections::BTreeMap<String, std::colle
     }
 }
 
+// ---------------------------------------------------------------- app settings
+
+#[tauri::command]
+fn get_settings(app: AppHandle) -> Settings {
+    state(&app).settings.lock().unwrap().clone()
+}
+
+#[tauri::command]
+fn set_settings(app: AppHandle, settings: Settings) -> Result<()> {
+    let st = state(&app);
+    st.require_admin(&app)?;
+    settings.save(&st.paths.settings_file)?;
+    let enable_launcher = settings.auto_update_launcher;
+    *st.settings.lock().unwrap() = settings;
+    if enable_launcher && selfupdate::status(&app).phase == selfupdate::Phase::Available {
+        spawn_launcher_check(&app);
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------- launcher self-update
 
 fn spawn_launcher_check(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let auto = state(&app).library.lock().unwrap().settings.auto_update_launcher;
+        let auto = state(&app).settings.lock().unwrap().auto_update_launcher;
         if let Err(e) = selfupdate::check(&app, auto).await {
             log::warn!("launcher update check failed: {e}");
         }
@@ -709,7 +614,7 @@ fn get_launcher_update(app: AppHandle) -> selfupdate::Status {
 
 #[tauri::command]
 async fn check_launcher_update(app: AppHandle) -> Result<selfupdate::Status> {
-    let auto = state(&app).library.lock().unwrap().settings.auto_update_launcher;
+    let auto = state(&app).settings.lock().unwrap().auto_update_launcher;
     selfupdate::check(&app, auto).await
 }
 
@@ -724,28 +629,12 @@ fn restart_to_update(app: AppHandle) -> Result<()> {
     selfupdate::apply_and_restart(&app)
 }
 
-#[tauri::command]
-fn open_game_folder(app: AppHandle, id: String, version: Option<String>) -> Result<()> {
-    let path = state(&app)
-        .library
-        .lock()
-        .unwrap()
-        .games
-        .get(&id)
-        .and_then(|e| match &version {
-            Some(v) => e.kept.iter().chain(e.installed.iter()).find(|k| &k.version == v).map(|k| k.path.clone()),
-            None => e.installed.as_ref().map(|i| i.path.clone()),
-        })
-        .ok_or_else(|| Error::msg("This game is not installed."))?;
-    app.opener().open_path(path.display().to_string(), None::<&str>).map_err(|e| Error::msg(e.to_string()))
-}
 
 #[tauri::command]
 fn open_path(app: AppHandle, which: String) -> Result<()> {
     let st = state(&app);
     let path = match which.as_str() {
         "data" => st.paths.data.clone(),
-        "games" => st.paths.games.clone(),
         "logs" => support::log_dir(&app).ok_or_else(|| Error::msg("No log folder"))?,
         "config" => config::user_config_path(&app)
             .and_then(|p| p.parent().map(|d| d.to_path_buf()))
@@ -756,13 +645,6 @@ fn open_path(app: AppHandle, which: String) -> Result<()> {
     app.opener().open_path(path.display().to_string(), None::<&str>).map_err(|e| Error::msg(e.to_string()))
 }
 
-/// Open the "Report a problem" link for a library game, pre-filled with the
-/// game, version and platform.
-#[tauri::command]
-fn report_problem(app: AppHandle, id: String) -> Result<()> {
-    let url = support::feedback_url(&app, &id)?;
-    app.opener().open_url(url, None::<&str>).map_err(|e| Error::msg(e.to_string()))
-}
 
 /// Everything useful for a bug report, as plain text.
 #[tauri::command]
@@ -835,36 +717,6 @@ fn sync_config_source(paths: &Paths, list: &mut SourceList, cfg: &config::Loaded
     }
 }
 
-/// One-time upgrade from the single-catalog layout: re-key the library under
-/// the config's source and reuse the old catalog cache.
-fn migrate_single_catalog(paths: &Paths, list: &mut SourceList, library: &mut Library) {
-    let legacy_cache = paths.cache.join("catalog.json");
-    let legacy_meta = paths.cache.join("catalog.meta.json");
-    if let Some(src) = list.config_source().cloned() {
-        let meta = std::fs::read(&legacy_meta).ok().and_then(|m| serde_json::from_slice::<LegacyCacheMeta>(&m).ok());
-        if let Some(meta) = meta.filter(|m| sources::normalize(&m.source).ok() == sources::normalize(&src.url).ok()) {
-            let dest = paths.source_cache(&src.id);
-            if !dest.exists() {
-                let _ = std::fs::create_dir_all(dest.parent().unwrap());
-                if std::fs::rename(&legacy_cache, &dest).is_ok() {
-                    list.get_mut(&src.id).unwrap().fetched_at = Some(meta.fetched_at);
-                    let _ = list.save(&paths.sources_file);
-                }
-            }
-        }
-    }
-    let _ = std::fs::remove_file(&legacy_cache);
-    let _ = std::fs::remove_file(&legacy_meta);
-
-    // Without a configured catalog, old games can't be matched to a source;
-    // they're kept (and stay playable) under a placeholder id.
-    let source_id = list.config_source().map(|s| s.id.clone()).unwrap_or_else(|| "legacy".into());
-    if library.migrate(&source_id, &paths.games) {
-        if let Err(e) = library.save(&paths.library_file) {
-            log::warn!("couldn't save the migrated library: {e}");
-        }
-    }
-}
 
 /// Every `progress/<studentId>.json`.
 fn load_progress(dir: &std::path::Path) -> std::collections::BTreeMap<String, progress::StudentProgress> {
@@ -883,42 +735,16 @@ fn load_progress(dir: &std::path::Path) -> std::collections::BTreeMap<String, pr
 fn init_state(app: &AppHandle) -> Result<AppState> {
     let data = app.path().app_data_dir()?;
     let paths = Paths {
-        games: data.join("games"),
-        downloads: data.join("downloads"),
         cache: data.join("cache"),
-        library_file: data.join("library.json"),
         sources_file: data.join("sources.json"),
+        settings_file: data.join(settings::FILE_NAME),
         profiles_file: data.join(profiles::FILE_NAME),
         assignments_file: data.join(assignments::FILE_NAME),
         progress_dir: data.join(progress::DIR),
         data,
     };
-    for d in [&paths.data, &paths.games, &paths.downloads, &paths.cache] {
+    for d in [&paths.data, &paths.cache] {
         std::fs::create_dir_all(d)?;
-    }
-    // Clean up leftovers from interrupted installs (in games/ and in each
-    // catalog's folder).
-    let mut dirs = vec![paths.games.clone()];
-    if let Ok(rd) = std::fs::read_dir(&paths.games) {
-        dirs.extend(rd.flatten().filter(|e| e.path().is_dir()).map(|e| e.path()));
-    }
-    for dir in dirs {
-        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-            let n = e.file_name().to_string_lossy().to_string();
-            if n.starts_with(".staging-") || n.starts_with(".old-") {
-                let _ = std::fs::remove_dir_all(e.path());
-            }
-        }
-    }
-    // Keep recent partial game downloads so they can resume; drop the rest.
-    if let Ok(rd) = std::fs::read_dir(&paths.downloads) {
-        for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().to_string();
-            let fresh = e.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_some_and(|age| age < installer::PART_MAX_AGE);
-            if !(name.contains('~') && name.ends_with(".zip.part") && fresh) {
-                let _ = std::fs::remove_file(e.path());
-            }
-        }
     }
 
     let client = reqwest::Client::builder()
@@ -934,23 +760,20 @@ fn init_state(app: &AppHandle) -> Result<AppState> {
 
     let mut sources = SourceList::load(&paths.sources_file);
     sync_config_source(&paths, &mut sources, &config);
-    let mut library = Library::load(&paths.library_file);
+    let settings = Settings::load(&paths.settings_file);
     let profiles = ProfileStore::load(&paths.profiles_file);
     let assignments = Assignments::load(&paths.assignments_file);
     let progress = load_progress(&paths.progress_dir);
-    migrate_single_catalog(&paths, &mut sources, &mut library);
 
     Ok(AppState {
         config: RwLock::new(config),
         client,
-        library: Mutex::new(library),
+        settings: Mutex::new(settings),
         sources: Mutex::new(sources),
         catalogs: RwLock::new(HashMap::new()),
         catalogs_loaded: Default::default(),
         pending_links: Mutex::new(Vec::new()),
         paths,
-        jobs: Mutex::new(HashMap::new()),
-        running: Mutex::new(HashMap::new()),
         refresh_lock: tokio::sync::Mutex::new(()),
         updater: Mutex::new(updater),
         update_lock: tokio::sync::Mutex::new(()),
@@ -1010,7 +833,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .register_asynchronous_uri_scheme_protocol(content::SCHEME, |ctx, req, responder| content::handle(ctx.app_handle(), req, responder))
         .on_window_event(|window, event| {
-            // Closing the launcher also closes any open browser-game windows.
+            // Closing the main window quits (no other window outlives it).
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
                 window.app_handle().exit(0);
             }
@@ -1071,20 +894,8 @@ pub fn run() {
             export_sources,
             take_pending_links,
             get_news,
-            get_library,
-            add_to_library,
-            remove_from_library,
-            install_game,
-            cancel_install,
-            uninstall_game,
-            launch_game,
-            stop_game,
-            set_keep_versions,
-            delete_version,
-            set_keep_limit,
-            delete_all_versions,
+            get_settings,
             set_settings,
-            open_game_folder,
             open_path,
             open_url,
             reload_config,
@@ -1092,7 +903,6 @@ pub fn run() {
             check_launcher_update,
             download_launcher_update,
             restart_to_update,
-            report_problem,
             get_diagnostics,
             log_ui,
             get_session,
@@ -1121,7 +931,6 @@ pub fn run() {
         .run(|app, event| {
             // A downloaded launcher update is installed when the app closes.
             if let RunEvent::Exit = event {
-                runner::finish_web_sessions(app);
                 selfupdate::apply_on_exit(app);
             }
         });

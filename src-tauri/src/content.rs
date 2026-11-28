@@ -19,7 +19,7 @@ use tauri::{AppHandle, UriSchemeResponder};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 use crate::error::{Error, Result};
-use crate::library::write_atomic;
+use crate::util::write_atomic;
 use crate::location::Location;
 use crate::state::{state, AppState};
 

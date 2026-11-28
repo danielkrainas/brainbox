@@ -15,7 +15,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
-use crate::library::{now, write_atomic};
+use crate::util::{now, write_atomic};
 use crate::module::{CompletionMode, Module, ModuleKind};
 
 pub const DIR: &str = "progress";

@@ -13,7 +13,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::error::Result;
-use crate::library::{now, write_atomic};
+use crate::util::{now, write_atomic};
 use crate::module::{self, Module, ModuleKind};
 
 pub const FILE_NAME: &str = "assignments.json";

@@ -11,7 +11,7 @@
 //! let a developer or user repoint an existing build without recompiling.
 //!
 //! `catalogUrl` is optional: when set it becomes the launcher's first (pinned)
-//! catalog. Without one the launcher is a general Brainbox that players add
+//! catalog. Without one this is a general Brainbox that admins add
 //! catalogs to; with one it's a branded single-catalog launcher (no adding,
 //! no `brainbox://` links) unless `allowAddingCatalogs` says otherwise.
 
@@ -34,16 +34,14 @@ pub struct LauncherConfig {
     pub logo: Option<String>,
     #[serde(default)]
     pub tagline: Option<String>,
-    /// The built-in catalog (optional; players can add catalogs themselves).
+    /// The built-in catalog (optional; admins can add catalogs themselves).
     #[serde(default)]
     pub catalog_url: String,
-    /// Let players add other catalogs (Settings, `brainbox://add` links).
+    /// Let admins add other catalogs (Settings, `brainbox://add` links).
     /// Defaults to true without a `catalogUrl`, false with one; see
     /// [`LauncherConfig::allows_adding`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allow_adding_catalogs: Option<bool>,
-    /// Keep this config's name/logo/theme even when several catalogs are
-    /// added (by default a neutral theme is used then).
     #[serde(default)]
     pub rss_url: Option<String>,
     /// Where the launcher's own `version.json` lives (enables self-update).
@@ -55,13 +53,11 @@ pub struct LauncherConfig {
     #[serde(default)]
     pub update_public_key: Option<String>,
     #[serde(default)]
-    pub keep_branding: bool,
-    #[serde(default)]
     pub theme: Theme,
 }
 
 impl LauncherConfig {
-    /// Whether players may add catalogs (and so whether `brainbox://` links do
+    /// Whether admins may add catalogs (and so whether `brainbox://` links do
     /// anything). A launcher with its own catalog is single-catalog unless it
     /// opts in.
     pub fn allows_adding(&self) -> bool {
@@ -182,7 +178,7 @@ fn read_file(path: &PathBuf) -> Result<LauncherConfig> {
     let text = std::fs::read_to_string(path)?;
     let cfg: LauncherConfig = serde_json::from_str(&text)?;
     if cfg.catalog_url.trim().is_empty() && !cfg.allows_adding() {
-        return Err(Error::msg("catalogUrl is empty and allowAddingCatalogs is false, so there would be no games"));
+        return Err(Error::msg("catalogUrl is empty and allowAddingCatalogs is false, so there would be no modules"));
     }
     Ok(cfg)
 }

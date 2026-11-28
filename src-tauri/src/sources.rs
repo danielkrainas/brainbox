@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 
 use crate::catalog::Catalog;
 use crate::error::{Error, Result};
-use crate::library::{now, write_atomic};
+use crate::util::{now, write_atomic};
 use crate::location::Location;
 
 /// Id given to the source created from launcher.json's `catalogUrl`.
@@ -127,7 +127,7 @@ fn valid_color(s: &str) -> bool {
     (h.len() == 6 || h.len() == 3) && h.chars().all(|c| c.is_ascii_hexdigit())
 }
 
-/// A source the player removed. Its library games keep their source id, so
+/// A source the admin removed. Assignments to its modules keep its source id, so
 /// re-adding the same catalog later reconnects them.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -175,6 +175,8 @@ impl SourceList {
         self.sources.iter().find(|s| normalize(&s.url).ok().as_deref() == Some(url.as_str()))
     }
 
+
+    #[cfg(test)]
     pub fn config_source(&self) -> Option<&Source> {
         self.sources.iter().find(|s| s.from_config)
     }
@@ -221,7 +223,7 @@ impl SourceList {
     }
 
     /// Add a catalog (or re-enable it if it's already here). Reuses the id of
-    /// a previously removed source with the same URL so its library games
+    /// a previously removed source with the same URL so assignments to its modules
     /// reconnect. Returns the source id and whether it's new.
     pub fn add(&mut self, url: &str, label: Option<String>) -> Result<(String, bool)> {
         let url = normalize(url)?;
@@ -351,7 +353,7 @@ mod tests {
         assert!(l.sources.is_empty() && l.removed.len() == 1);
         let (again, new) = l.add("https://pub.example/c.json", None).unwrap();
         assert!(new);
-        assert_eq!(again, a, "re-adding reuses the old id so library games reconnect");
+        assert_eq!(again, a, "re-adding reuses the old id so assignments reconnect");
         assert!(l.removed.is_empty());
     }
 

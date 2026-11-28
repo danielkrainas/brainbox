@@ -13,8 +13,8 @@ patterns. Update it as slices land.
 | 3 | Assignments (admin assigns modules to students) + student dashboard listing assigned modules | **done** |
 | 4 | Module runtime: article (markdown/HTML), video, quiz, sandboxed HTML, external; record progress | **done** |
 | 5 | Admin progress dashboard (all / per student, expandable detail, empty states) | **done** |
-| 6 | Remove game-only code: installer, runner process mode, kept versions, downloads page, "Your games" sidebar | next |
-| 7 | Backup export/restore of the local store; optional anonymous progress events to a configured endpoint | |
+| 6 | Remove game-only code: installer, runner, library, game UI, `tools/publish.py` | **done** |
+| 7 | Backup export/restore of the local store; optional anonymous progress events to a configured endpoint | next |
 | — | Docs pass: README, DESIGN.md, tools/*.py, release workflow artefact names | |
 
 ## Local data (app data dir, `dev.brainbox.app`)
@@ -25,7 +25,7 @@ patterns. Update it as slices land.
 | `assignments.json` | `assignments.rs` | `{ students: { studentId: [{ id, sourceId, moduleId, catalogUrl, assignedAt, title, type, subject }] } }` |
 | `progress/<studentId>.json` | `progress.rs` | `{ modules: { key: { status, progress, attempts, lastScore, bestScore, timeSpentSecs, … } }, events: [{ id, at, kind, moduleId, catalogUrl, score, completion }] }` |
 | `sources.json`, `cache/` | unchanged from Toybox | followed catalogs + offline copies |
-| `library.json`, `games/`, `downloads/` | Toybox legacy | removed in slice 6 |
+| `settings.json` | `settings.rs` | app-wide settings (auto-download updates) |
 
 `reset_local_data` (forgot-password recovery) must delete every
 profile-scoped file above. It removes `progress/`, then
@@ -56,8 +56,8 @@ anonymous progress events will carry. Never send `alias` or `firstName`.
 ## Module manifest (`src-tauri/src/module.rs`)
 
 Catalog entries live in `modules[]`. Catalog-level fields (`name`,
-`publisher`, `icon`, `accent`, …) are unchanged from Toybox. `games[]` still
-parses for the dormant installer code and is never shown.
+`publisher`, `icon`, `accent`, …) are unchanged from Toybox. Unknown fields
+are ignored, so a Toybox catalog parses with no modules.
 
 ```json
 {
@@ -140,11 +140,13 @@ HTML modules report to the shell with
 - **`brainbox://` links wait for an admin.** Add-catalog links queue in the
   backend until an admin signs in (students see a toast).
 - **The shell keeps its own theme.** Toybox switched to a neutral theme once
-  several catalogs were added; Brainbox always uses its config theme, so
-  `keepBranding` no longer does anything (remove it with the config cleanup).
-- **Game pages are unreachable.** The admin nav is Family / Modules /
-  Settings. Library, Downloads and game pages (and their JS) stay until
-  slice 6 removes the game backend.
+  several catalogs were added; Brainbox always uses its config theme
+  (`keepBranding` was removed; old configs with it still load).
+- **No game library.** Toybox's installer, runner (native processes and game
+  windows), library, kept versions and their UI are gone. The resumable
+  download + safe zip extraction survive in `download.rs` for self-update
+  (and could serve whole-module offline bundles later). The self-update
+  "must update" gate now blocks opening modules instead of launching games.
 - **Self-update is off** (`updateUrl` is empty in `src-tauri/launcher.json`)
   until Brainbox has its own release feed and signing key.
 - **New identifier** (`dev.brainbox.app`), so Brainbox doesn't share a data

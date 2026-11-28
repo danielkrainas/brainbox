@@ -22,7 +22,7 @@ impl Location {
     ///
     /// A catalog on the web may only point at web addresses: an absolute path
     /// or `file://` URL in it is rejected, so a third-party catalog can't make
-    /// the launcher read (or show) files from the player's disk.
+    /// Brainbox read (or show) files from this computer.
     pub fn parse(s: &str, base: Option<&Location>) -> Result<Location> {
         let s = s.trim();
         if s.is_empty() {

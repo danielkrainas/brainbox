@@ -23,14 +23,6 @@ export function bytes(n) {
   return `${n.toFixed(n >= 100 || i === 0 ? 0 : 1)} ${u[i]}`;
 }
 
-export function playtime(secs) {
-  if (!secs) return 'None yet';
-  if (secs < 60) return 'Under a minute';
-  const m = Math.round(secs / 60);
-  if (m < 60) return `${m} minute${m === 1 ? '' : 's'}`;
-  const h = secs / 3600;
-  return `${h < 10 ? h.toFixed(1) : Math.round(h)} hours`;
-}
 
 export function ago(unixSecs) {
   if (!unixSecs) return 'Never';
@@ -50,13 +42,6 @@ export function niceDate(iso) {
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-export function eta(remaining, rate) {
-  if (!rate || remaining == null) return '';
-  const s = remaining / rate;
-  if (s < 60) return `${Math.ceil(s)}s left`;
-  if (s < 3600) return `${Math.ceil(s / 60)} min left`;
-  return `${(s / 3600).toFixed(1)} hr left`;
-}
 
 export const platformName = (p) => ({ windows: 'Windows', macos: 'macOS', linux: 'Linux' }[p] || p);
 

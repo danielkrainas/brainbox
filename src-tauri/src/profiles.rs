@@ -16,7 +16,7 @@ use argon2::Argon2;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
-use crate::library::{now, write_atomic};
+use crate::util::{now, write_atomic};
 
 pub const FILE_NAME: &str = "profiles.json";
 const STORE_VERSION: u32 = 1;

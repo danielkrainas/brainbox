@@ -9,10 +9,10 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_opener::OpenerExt;
 
-use crate::catalog::{self, GameView};
+use crate::catalog;
 use crate::module::ModuleView;
 use crate::error::{Error, Result};
-use crate::library::{game_key, now, write_atomic};
+use crate::util::{now, write_atomic};
 use crate::location::{resolve_image, Fetched, Location};
 use crate::sources::{self, ExportedSource, Parsed, RemovedSource, Source};
 use crate::state::{state, AppState, CatalogState};
@@ -41,7 +41,6 @@ pub struct SourceView {
     loaded: bool,
     offline: bool,
     error: Option<String>,
-    game_count: usize,
     module_count: usize,
     catalog_version: Option<String>,
     fetched_at: Option<u64>,
@@ -53,14 +52,9 @@ pub struct SourceView {
 pub struct CatalogView {
     /// Modules of every enabled, loaded source; `id` is `<sourceId>:<moduleId>`.
     modules: Vec<ModuleView>,
-    /// Legacy Toybox games (only the dormant library code uses them).
-    games: Vec<GameView>,
     sources: Vec<SourceView>,
     removed_sources: Vec<RemovedSource>,
-    /// Use the config's theme. Always true in Brainbox: the shell is the
-    /// brand and catalogs are content (Toybox went neutral with several).
-    branded: bool,
-    /// More than one catalog: show where each game comes from.
+    /// More than one catalog: show where each module comes from.
     multi: bool,
 }
 
@@ -83,7 +77,6 @@ fn source_view(s: &Source, cat: Option<&CatalogState>) -> SourceView {
         loaded: c.is_some(),
         offline: cat.is_some_and(|c| c.offline),
         error: cat.and_then(|c| c.error.clone()),
-        game_count: c.map_or(0, |c| c.games.len()),
         module_count: c.map_or(0, |c| c.modules.len()),
         catalog_version: c.map(|c| c.version.clone()).filter(|v| !v.is_empty()),
         fetched_at: cat.and_then(|c| c.fetched_at).or(s.fetched_at),
@@ -94,22 +87,18 @@ fn source_view(s: &Source, cat: Option<&CatalogState>) -> SourceView {
 pub fn catalog_view(st: &AppState) -> CatalogView {
     let list = st.sources.lock().unwrap().clone();
     let cats = st.catalogs.read().unwrap();
-    let mut games = Vec::new();
     let mut modules = Vec::new();
     for s in list.sources.iter().filter(|s| s.enabled) {
         if let Some(cs) = cats.get(&s.id) {
             if let Some(c) = &cs.catalog {
                 modules.extend(c.modules.iter().map(|m| ModuleView::from_module(m, Some(&cs.location), &s.id)));
-                games.extend(c.games.iter().map(|g| GameView::from_game(g, Some(&cs.location), &s.id)));
             }
         }
     }
     CatalogView {
         modules,
-        games,
         sources: list.sources.iter().map(|s| source_view(s, cats.get(&s.id))).collect(),
         removed_sources: list.removed.clone(),
-        branded: true,
         multi: list.sources.len() > 1,
     }
 }
@@ -235,9 +224,7 @@ pub async fn refresh(app: &AppHandle, only: Option<&str>) {
 /// After catalogs or sources change: refresh snapshots, run auto-updates,
 /// notify the UI.
 pub fn changed(app: &AppHandle) {
-    snapshot_library(app);
     snapshot_assignments(app);
-    crate::installer::run_auto_updates(app);
     let _ = app.emit("catalog://changed", ());
 }
 
@@ -254,58 +241,9 @@ fn snapshot_assignments(app: &AppHandle) {
     }
 }
 
-/// Local catalog images arrive inlined as data: URLs. Keep small icons and
-/// banners, but don't let screenshots bloat library.json.
-fn slim_snapshot(mut v: serde_json::Value) -> serde_json::Value {
-    const MAX_INLINE: usize = 256 * 1024;
-    let is_data = |x: &serde_json::Value| x.as_str().is_some_and(|s| s.starts_with("data:"));
-    if let Some(o) = v.as_object_mut() {
-        for key in ["icon", "banner"] {
-            if o.get(key).is_some_and(|x| is_data(x) && x.as_str().unwrap().len() > MAX_INLINE) {
-                o.remove(key);
-            }
-        }
-        if let Some(serde_json::Value::Array(shots)) = o.get_mut("screenshots") {
-            shots.retain(|x| !is_data(x));
-        }
-    }
-    v
-}
-
-/// Remember how each library game looked in its catalog, so it can still be
-/// shown properly if it's later removed. Only writes when something changed.
-pub fn snapshot_library(app: &AppHandle) {
-    let st = state(app);
-    let views: Vec<(String, String, serde_json::Value)> = {
-        let cats = st.catalogs.read().unwrap();
-        let lib = st.library.lock().unwrap();
-        cats.iter()
-            .filter_map(|(sid, cs)| Some((sid, cs, cs.catalog.as_ref()?)))
-            .flat_map(|(sid, cs, c)| c.games.iter().map(move |g| (sid, cs, g)))
-            .filter_map(|(sid, cs, g)| {
-                let key = game_key(sid, &g.id);
-                let e = lib.games.get(&key)?;
-                let v = slim_snapshot(serde_json::to_value(GameView::from_game(g, Some(&cs.location), sid)).ok()?);
-                (e.snapshot.as_ref() != Some(&v) || e.name.as_deref() != Some(&g.name)).then(|| (key, g.name.clone(), v))
-            })
-            .collect()
-    };
-    if views.is_empty() {
-        return;
-    }
-    let _ = st.update_library(app, |lib| {
-        for (key, name, v) in views {
-            if let Some(e) = lib.games.get_mut(&key) {
-                e.name = Some(name);
-                e.snapshot = Some(v);
-            }
-        }
-    });
-}
-
 // ---------------------------------------------------------------- adding sources
 
-/// What's behind a URL the player wants to add, for the confirmation dialog.
+/// What's behind a URL the admin wants to add, for the confirmation dialog.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Preview {
@@ -341,7 +279,7 @@ fn ensure_allowed(st: &AppState) -> Result<()> {
     if st.config.read().unwrap().config.allows_adding() {
         Ok(())
     } else {
-        Err(Error::msg("This launcher only uses its built-in catalog."))
+        Err(Error::msg("This copy of Brainbox only uses its built-in catalog."))
     }
 }
 
@@ -435,10 +373,6 @@ pub async fn import(app: &AppHandle, entries: Vec<ExportedSource>) -> Result<usi
 
 pub fn remove(app: &AppHandle, id: &str) -> Result<()> {
     let st = state(app);
-    let prefix = format!("{id}:");
-    if st.jobs.lock().unwrap().keys().any(|k| k.starts_with(&prefix)) {
-        return Err(Error::msg("Wait for downloads from this catalog to finish, or cancel them first."));
-    }
     {
         let mut list = st.sources.lock().unwrap();
         list.remove(id)?;

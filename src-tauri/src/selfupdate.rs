@@ -54,8 +54,8 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
 use crate::error::{Error, Result};
-use crate::installer::{self, DownloadSink};
-use crate::library::now;
+use crate::download::{self, DownloadSink};
+use crate::util::now;
 use crate::location::Location;
 use crate::state::state;
 
@@ -272,7 +272,7 @@ pub fn blocks_games(app: &AppHandle) -> bool {
 
 pub fn require_current(app: &AppHandle) -> Result<()> {
     if blocks_games(app) {
-        return Err(Error::msg("This launcher is out of date. Install the launcher update first."));
+        return Err(Error::msg("Brainbox is out of date. Install the update first (Settings → Updates)."));
     }
     Ok(())
 }
@@ -318,7 +318,7 @@ pub async fn check(app: &AppHandle, auto_download: bool) -> Result<Status> {
                 let sig = signature_location(&loc)
                     .fetch(&st.client)
                     .await
-                    .map_err(|e| Error::msg(format!("The launcher update isn't signed, so it won't be installed (couldn't get version.json.sig: {e})")))?;
+                    .map_err(|e| Error::msg(format!("The Brainbox update isn't signed, so it won't be installed (couldn't get version.json.sig: {e})")))?;
                 verify_manifest(key, &bytes, &sig)?;
             }
             None => log::info!("launcher updates aren't signature-checked (no updatePublicKey in the config)"),
@@ -417,14 +417,14 @@ pub fn verify_manifest(public_key: &str, manifest: &[u8], sig_file: &[u8]) -> Re
         .ok_or_else(|| Error::msg("version.json.sig isn't a valid signature file."))?;
     key.verify_strict(manifest, &Signature::from_bytes(&sig)).map_err(|_| {
         log::error!("version.json failed signature verification");
-        Error::msg("The launcher update failed its signature check, so it won't be installed. It may have been tampered with.")
+        Error::msg("The Brainbox update failed its signature check, so it won't be installed. It may have been tampered with.")
     })
 }
 
 /// Why the running launcher can't replace itself with this manifest's build.
 fn why_blocked(m: &Manifest) -> Option<String> {
     if m.artifact().is_none() {
-        return Some(format!("No launcher build is published for {}.", platform_keys()[0]));
+        return Some(format!("No Brainbox build is published for {}.", platform_keys()[0]));
     }
     target().err().map(|e| e.to_string())
 }
@@ -469,7 +469,7 @@ pub async fn download(app: &AppHandle) -> Result<()> {
         .sha256
         .clone()
         .filter(|s| !s.trim().is_empty())
-        .ok_or_else(|| Error::msg("The launcher update has no sha256 in version.json, so it can't be verified."))?;
+        .ok_or_else(|| Error::msg("The Brainbox update has no sha256 in version.json, so it can't be verified."))?;
     let src = Location::parse(&art.url, Some(&base))?;
 
     let dir = st.paths.data.join("launcher-update");
@@ -486,9 +486,9 @@ pub async fn download(app: &AppHandle) -> Result<()> {
 
     let res = async {
         let mut sink = Sink { app, last: std::time::Instant::now() };
-        let digest = installer::download(&st.client, &src, &part, &AtomicBool::new(false), &mut sink).await?;
+        let digest = download::download(&st.client, &src, &part, &AtomicBool::new(false), &mut sink).await?;
         if !expected.trim().eq_ignore_ascii_case(&digest) {
-            return Err(Error::msg("The launcher update failed its integrity check (sha256 mismatch)."));
+            return Err(Error::msg("The Brainbox update failed its integrity check (sha256 mismatch)."));
         }
         let (dir, part, exe) = (dir.clone(), part.clone(), art.executable.clone());
         tokio::task::spawn_blocking(move || stage(&dir, &part, exe.as_deref(), target()?))
@@ -529,7 +529,7 @@ fn stage(dir: &Path, download: &Path, executable: Option<&str>, target: Target) 
     let zipped = is_zip(download);
     let extracted = dir.join("staged");
     if zipped {
-        installer::extract(download, &extracted, &AtomicBool::new(false), |_, _| {})?;
+        download::extract(download, &extracted, &AtomicBool::new(false), |_, _| {})?;
     }
 
     // Look in the root of the zip and inside a single wrapping folder.
@@ -546,7 +546,7 @@ fn stage(dir: &Path, download: &Path, executable: Option<&str>, target: Target) 
     match target {
         Target::Bundle(app) => {
             if !zipped {
-                return Err(Error::msg("macOS launcher updates must be a zip containing the .app bundle."));
+                return Err(Error::msg("macOS Brainbox updates must be a zip containing the .app bundle."));
             }
             let bundle = find(&|p: &Path| p.is_dir() && p.extension().is_some_and(|e| e == "app"))
                 .ok_or_else(|| Error::msg("The update zip doesn't contain a .app bundle."))?;
@@ -613,7 +613,7 @@ fn target() -> Result<Target> {
     let path = match &t {
         Target::File(p) | Target::Bundle(p) => p,
     };
-    let dir = path.parent().ok_or_else(|| Error::msg("Can't locate the launcher's folder."))?;
+    let dir = path.parent().ok_or_else(|| Error::msg("Can't locate Brainbox's folder."))?;
     let probe = dir.join(format!(".brainbox-write-test-{}", std::process::id()));
     match std::fs::write(&probe, b"") {
         Ok(()) => {
@@ -634,7 +634,7 @@ fn swap(staged: &Staged) -> Result<PathBuf> {
         Staged::File { file, target } => {
             #[cfg(windows)]
             {
-                self_replace::self_replace(file).map_err(|e| Error::msg(format!("Couldn't replace the launcher: {e}")))?;
+                self_replace::self_replace(file).map_err(|e| Error::msg(format!("Couldn't replace Brainbox: {e}")))?;
                 let _ = target;
             }
             #[cfg(not(windows))]
@@ -695,12 +695,6 @@ fn take_staged(app: &AppHandle) -> Option<Staged> {
 /// Apply the staged update and relaunch.
 pub fn apply_and_restart(app: &AppHandle) -> Result<()> {
     let st = state(app);
-    if !st.running.lock().unwrap().is_empty() {
-        return Err(Error::msg("Close your running games before restarting the launcher."));
-    }
-    if !st.jobs.lock().unwrap().is_empty() {
-        return Err(Error::msg("Wait for downloads to finish before restarting the launcher."));
-    }
     let staged = take_staged(app).ok_or_else(|| Error::msg("No update is ready to install."))?;
     let target = match swap(&staged) {
         Ok(t) => t,
@@ -734,7 +728,7 @@ pub fn apply_and_restart(app: &AppHandle) -> Result<()> {
     // hand its arguments to this one and quit.
     #[cfg(desktop)]
     tauri_plugin_single_instance::destroy(app);
-    cmd.spawn().map_err(|e| Error::msg(format!("Updated, but couldn't restart the launcher: {e}")))?;
+    cmd.spawn().map_err(|e| Error::msg(format!("Updated, but couldn't restart Brainbox: {e}")))?;
     app.exit(0);
     Ok(())
 }
