@@ -244,7 +244,7 @@ function sourceTag(sid) {
 
 /** Inline styles that recolor a page with a catalog's accent (multi-catalog mode only). */
 export function pageAccent() {
-  if (S.route.name !== 'game' || !S.catalog || S.catalog.branded) return '';
+  if ((S.route.name !== 'game' && S.route.name !== 'module') || !S.catalog || S.catalog.branded) return '';
   const acc = sourceOf(S.route.id)?.accent;
   return acc ? accentVars(acc) : '';
 }
@@ -337,48 +337,15 @@ function launcherUpdateRow(row) {
 
 export function sidebar() {
   const r = S.route;
-  const nav = (name, ic, label, badge = '') =>
-    `<a class="nav-item${r.name === name ? ' active' : ''}" href="#/${name}">${icon(ic)}<span>${label}</span>${badge}</a>`;
-  const activeJobs = [...S.jobs.values()].filter((j) => ACTIVE_PHASES.has(j.phase));
-  const updates = updatesAvailable().length;
-
-  const ids = libraryIds().sort((a, b) => (game(a)?.name || a).localeCompare(game(b)?.name || b));
-  const list = ids.length
-    ? ids.map((id) => {
-        const g = game(id);
-        const st = status(id);
-        const job = S.jobs.get(id);
-        const pv = playingVersion(id);
-        const right = st === 'running' ? `<span class="gstate run"${pv ? ` title="Playing v${esc(pv.version)}${pv.older ? ' (previous build)' : ''}"` : ''}>Playing</span>`
-          : st === 'update' ? '<span class="gstate upd">Update</span>'
-          : st === 'installing' ? `<span class="gstate dl" data-prog-pct="${esc(id)}">${Math.floor(overallPercent(job))}%</span>` : '';
-        const installed = st !== 'owned' && st !== 'none' && st !== 'unavailable' && st !== 'installing';
-        return `<a class="side-game${r.name === 'game' && r.id === id ? ' active' : ''}${installed ? '' : ' not-installed'}" href="#/game/${encodeURIComponent(id)}" title="${esc(g?.name)}">
-          ${iconArt(g, 'gicon')}<span class="gname">${esc(g?.name)}</span>${right}
-          ${st === 'installing' ? `<div class="mini-prog"><i data-prog-fill="${esc(id)}" style="width:${overallPercent(job)}%"></i></div>` : ''}
-        </a>`;
-      }).join('')
-    : `<div class="side-empty">Games you add will appear here.</div>`;
-
-  const dl = activeJobs[0];
-  const dlBox = dl
-    ? `<a class="side-dl" href="#/downloads">
-        <div class="row"><b>${esc(dl.name)}</b><span data-prog-text="${esc(dl.gameId)}">${esc(progressLabel(dl))}</span></div>
-        ${bar(dl.gameId, dl)}
-      </a>`
-    : '';
-
+  const nav = (name, ic, label, active = r.name === name) =>
+    `<a class="nav-item${active ? ' active' : ''}" href="#/${name}">${icon(ic)}<span>${label}</span></a>`;
   return `<nav class="nav">
       ${nav('family', 'users', 'Family')}
-      ${nav('home', 'home', 'Home')}
-      ${nav('library', 'library', 'Library', updates ? `<span class="badge warn" title="Updates available">${updates}</span>` : '')}
+      ${nav('modules', 'book', 'Modules', r.name === 'modules' || r.name === 'module')}
       ${S.config?.rssUrl ? nav('news', 'news', 'News') : ''}
-      ${nav('downloads', 'download', 'Downloads', activeJobs.length ? `<span class="badge">${activeJobs.length}</span>` : '')}
     </nav>
-    <div class="side-section"><span>Your games</span><span>${ids.length || ''}</span></div>
-    <div class="side-list">${list}</div>
+    <div class="side-list"></div>
     <div class="side-footer">
-      ${dlBox}
       ${launcherSideBox()}
       ${nav('settings', 'settings', 'Settings')}
       <button class="nav-item" data-action="sign-out" title="Lock admin mode and return to the start screen">${icon('lock')}<span>Lock admin</span></button>
@@ -764,17 +731,13 @@ export function downloadsPage() {
 export function settingsPage() {
   const c = S.config;
   const cat = S.catalog;
-  const auto = S.library.settings.autoUpdate;
   const autoLauncher = S.library.settings.autoUpdateLauncher !== false;
-  const totalSize = libraryIds().reduce((n, id) => n + diskUsage(id), 0);
   const row = (t, d, right = '') => `<div class="set-row"><div class="l"><div class="t">${t}</div>${d ? `<div class="d">${d}</div>` : ''}</div>${right}</div>`;
 
   return `<div class="page settings">
     <div class="page-head"><div><h1>Settings</h1></div></div>
 
     <section class="set-group"><h2>Updates</h2>
-      ${row('Install updates automatically', 'When a new build is published, download and install it in the background. Games that are running are updated after you close them.',
-        `<button class="toggle${auto ? ' on' : ''}" data-action="toggle-auto" role="switch" aria-checked="${auto}"></button>`)}
       ${launcherUpdateRow(row)}
       ${S.launcherUpdate && S.launcherUpdate.phase !== 'disabled' ? row('Download launcher updates automatically', 'New launcher versions download in the background and install the next time you restart or close the launcher.',
         `<button class="toggle${autoLauncher ? ' on' : ''}" data-action="toggle-auto-launcher" role="switch" aria-checked="${autoLauncher}"></button>`) : ''}
@@ -784,9 +747,7 @@ export function settingsPage() {
     ${catalogsGroup(cat)}
 
     <section class="set-group"><h2>Storage</h2>
-      ${row('Games folder', `<code class="selectable">${esc(c?.gamesDir)}</code><br>${bytes(totalSize)} used by installed games`,
-        `<button class="btn sm ghost" data-action="open-path" data-which="games">${icon('folder')} Open</button>`)}
-      ${row('Launcher data', `<code class="selectable">${esc(c?.dataDir)}</code>`,
+      ${row('Brainbox data', `Profiles, catalogs and (soon) progress live here.<br><code class="selectable">${esc(c?.dataDir)}</code>`,
         `<button class="btn sm ghost" data-action="open-path" data-which="data">${icon('folder')} Open</button>`)}
     </section>
 
@@ -798,9 +759,9 @@ export function settingsPage() {
     </section>
 
     <section class="set-group"><h2>Help</h2>
-      ${row('Diagnostics', 'Copies your launcher version, platform, catalogs, installed games and recent log, for a bug report. Paste it into your message to the developer.',
+      ${row('Diagnostics', 'Copies the Brainbox version, platform, catalogs and recent log, for a bug report.',
         `<button class="btn sm ghost" data-action="copy-diagnostics">${icon('copy')} Copy</button>`)}
-      ${row('Log files', 'What the launcher has been doing, including any errors.',
+      ${row('Log files', 'What Brainbox has been doing, including any errors.',
         `<button class="btn sm ghost" data-action="open-path" data-which="logs">${icon('folder')} Open</button>`)}
     </section>
 
@@ -823,7 +784,7 @@ function catalogsGroup(cat) {
     return `<span style="color:var(--play)">Up to date</span> — checked ${esc(ago(s.lastChecked || s.fetchedAt).toLowerCase())}`;
   };
   const rows = list.map((s) => {
-    const meta = [s.publisher && s.publisher !== s.name ? `by ${esc(s.publisher)}` : '', s.loaded ? `${s.gameCount} game${s.gameCount === 1 ? '' : 's'}` : '', s.catalogVersion ? `version <code>${esc(s.catalogVersion)}</code>` : '', s.fromConfig ? 'built in' : ''].filter(Boolean).join(' · ');
+    const meta = [s.publisher && s.publisher !== s.name ? `by ${esc(s.publisher)}` : '', s.loaded ? `${s.moduleCount} module${s.moduleCount === 1 ? '' : 's'}` : '', s.catalogVersion ? `version <code>${esc(s.catalogVersion)}</code>` : '', s.fromConfig ? 'built in' : ''].filter(Boolean).join(' · ');
     return `<div class="set-row src-row${s.enabled ? '' : ' off'}">
       ${sourceIcon(s, 'src-ic xl')}
       <div class="l"><div class="t">${esc(s.name)}</div>

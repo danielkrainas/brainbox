@@ -10,6 +10,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::catalog::{self, GameView};
+use crate::module::ModuleView;
 use crate::error::{Error, Result};
 use crate::library::{game_key, now, write_atomic};
 use crate::location::{resolve_image, Fetched, Location};
@@ -41,6 +42,7 @@ pub struct SourceView {
     offline: bool,
     error: Option<String>,
     game_count: usize,
+    module_count: usize,
     catalog_version: Option<String>,
     fetched_at: Option<u64>,
     last_checked: Option<u64>,
@@ -49,11 +51,14 @@ pub struct SourceView {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogView {
-    /// Games of every enabled, loaded source; `id` is the library key.
+    /// Modules of every enabled, loaded source; `id` is `<sourceId>:<moduleId>`.
+    modules: Vec<ModuleView>,
+    /// Legacy Toybox games (only the dormant library code uses them).
     games: Vec<GameView>,
     sources: Vec<SourceView>,
     removed_sources: Vec<RemovedSource>,
-    /// Use the launcher config's theme (one catalog, or `keepBranding`).
+    /// Use the config's theme. Always true in Brainbox: the shell is the
+    /// brand and catalogs are content (Toybox went neutral with several).
     branded: bool,
     /// More than one catalog: show where each game comes from.
     multi: bool,
@@ -79,6 +84,7 @@ fn source_view(s: &Source, cat: Option<&CatalogState>) -> SourceView {
         offline: cat.is_some_and(|c| c.offline),
         error: cat.and_then(|c| c.error.clone()),
         game_count: c.map_or(0, |c| c.games.len()),
+        module_count: c.map_or(0, |c| c.modules.len()),
         catalog_version: c.map(|c| c.version.clone()).filter(|v| !v.is_empty()),
         fetched_at: cat.and_then(|c| c.fetched_at).or(s.fetched_at),
         last_checked: s.last_checked,
@@ -89,19 +95,21 @@ pub fn catalog_view(st: &AppState) -> CatalogView {
     let list = st.sources.lock().unwrap().clone();
     let cats = st.catalogs.read().unwrap();
     let mut games = Vec::new();
+    let mut modules = Vec::new();
     for s in list.sources.iter().filter(|s| s.enabled) {
         if let Some(cs) = cats.get(&s.id) {
             if let Some(c) = &cs.catalog {
+                modules.extend(c.modules.iter().map(|m| ModuleView::from_module(m, Some(&cs.location), &s.id)));
                 games.extend(c.games.iter().map(|g| GameView::from_game(g, Some(&cs.location), &s.id)));
             }
         }
     }
-    let keep_branding = st.config.read().unwrap().config.keep_branding;
     CatalogView {
+        modules,
         games,
         sources: list.sources.iter().map(|s| source_view(s, cats.get(&s.id))).collect(),
         removed_sources: list.removed.clone(),
-        branded: keep_branding || list.sources.len() <= 1,
+        branded: true,
         multi: list.sources.len() > 1,
     }
 }
@@ -150,11 +158,11 @@ async fn load_source(st: &AppState, src: &Source) -> Outcome {
     match result {
         Ok((catalog, body)) => {
             log::info!(
-                "catalog {} [{}]: {} ({} games, version {})",
+                "catalog {} [{}]: {} ({} modules, version {})",
                 catalog.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| src.display_name()),
                 src.id,
                 if body.is_some() { "updated" } else { "unchanged" },
-                catalog.games.len(),
+                catalog.modules.len(),
                 catalog.version
             );
             let validators = body.map(|(bytes, etag, last_modified)| {
@@ -296,9 +304,9 @@ pub struct Preview {
     icon: Option<String>,
     website: Option<String>,
     accent: Option<String>,
-    game_count: usize,
-    /// A few game names, for the dialog.
-    games: Vec<String>,
+    module_count: usize,
+    /// A few module titles, for the dialog.
+    modules: Vec<String>,
     /// Already added (id), and whether it's turned on.
     existing: Option<String>,
     existing_enabled: bool,
@@ -346,8 +354,8 @@ pub async fn preview(app: &AppHandle, url: &str, from_link: bool) -> Result<Prev
                 icon: resolve_image(&c.icon, Some(&loc)),
                 website: c.website.clone(),
                 accent: c.accent.clone(),
-                game_count: c.games.len(),
-                games: c.games.iter().take(6).map(|g| g.name.clone()).collect(),
+                module_count: c.modules.len(),
+                modules: c.modules.iter().take(6).map(|m| m.title.clone()).collect(),
                 existing: existing.map(|s| s.id.clone()),
                 existing_enabled: existing.is_some_and(|s| s.enabled),
                 entries: vec![],
@@ -362,8 +370,8 @@ pub async fn preview(app: &AppHandle, url: &str, from_link: bool) -> Result<Prev
             icon: None,
             website: None,
             accent: None,
-            game_count: 0,
-            games: vec![],
+            module_count: 0,
+            modules: vec![],
             existing: None,
             existing_enabled: false,
             entries: e

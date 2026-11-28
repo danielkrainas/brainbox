@@ -4,6 +4,8 @@
   "logo": "../src-tauri/icons/icon.svg",
   "catalogUrl": "demo/catalog.json",
   "allowAddingCatalogs": true,
-  "rssUrl": "demo/news.xml",
-  "theme": { "primary": "#14161b", "accent": "#3fb68b" }
+  "theme": {
+    "primary": "#14161b",
+    "accent": "#3fb68b"
+  }
 }

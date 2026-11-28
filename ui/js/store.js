@@ -19,6 +19,8 @@ export const S = {
   libFilter: 'all',
   libSort: 'name',
   libSource: 'all',
+  modType: 'all', // Modules page filters
+  modSubject: 'all',
   menuOpen: null,
   launcherUpdate: null, // selfupdate::Status from the backend
   // { setupComplete, students[{ id, alias, firstName, hasPin }], adminLockMinutes }
@@ -31,6 +33,10 @@ export const S = {
 export const isAdmin = () => S.session.kind === 'admin';
 
 export const ACTIVE_PHASES = new Set(['queued', 'downloading', 'verifying', 'extracting', 'finalizing']);
+
+/** Modules of every enabled catalog; `id` is "<sourceId>:<moduleId>". */
+export const modules = () => S.catalog?.modules || [];
+export const catalogModule = (id) => modules().find((m) => m.id === id) || null;
 
 export function catalogGame(id) {
   return S.catalog?.games.find((g) => g.id === id) || null;

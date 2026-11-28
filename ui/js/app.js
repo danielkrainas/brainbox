@@ -2,6 +2,7 @@ import { icon } from './icons.js';
 import { S, isAdmin, ACTIVE_PHASES, game, status, catalogGame, updatesAvailable, featured, entry, kept, libraryIds, sources, source, sourceName, multi } from './store.js';
 import * as V from './views.js';
 import * as P from './people.js';
+import * as M from './modules.js';
 import { applyTheme, accentVars, esc } from './util.js';
 
 const T = window.__TAURI__;
@@ -157,7 +158,7 @@ const hostOf = (u) => { try { return new URL(u).host || u; } catch { return u; }
 function addCatalogFlow({ url = '', name = null, fromLink = false, importing = false } = {}) {
   return new Promise((resolve) => {
     if (!S.config?.allowAddingCatalogs) {
-      toast({ title: "Can't add catalogs", sub: `${S.config?.name || 'This launcher'} only uses its built-in catalog.`, kind: 'err' });
+      toast({ title: "Can't add catalogs", sub: `${S.config?.name || 'Brainbox'} only uses its built-in catalog.`, kind: 'err' });
       return resolve();
     }
     const ov = $('#overlay');
@@ -180,7 +181,7 @@ function addCatalogFlow({ url = '', name = null, fromLink = false, importing = f
 
     const askUrl = (err = '') => {
       show(`<h3>${importing ? 'Import a catalog list' : 'Add a catalog'}</h3>
-        <p>${importing ? 'Enter the path or URL of a <code>brainbox-catalogs.json</code> file exported from another launcher.' : 'Paste the catalog address a publisher gave you (a local file path works too).'}</p>
+        <p>${importing ? 'Enter the path or URL of a <code>brainbox-catalogs.json</code> file exported from another Brainbox.' : 'Paste the catalog address a publisher gave you (a local file path works too).'}</p>
         <input class="input" id="cat-url" type="text" value="${esc(url)}" placeholder="${importing ? '/home/you/Downloads/brainbox-catalogs.json' : 'https://example.com/catalog.json'}" spellcheck="false" autocomplete="off">
         ${err ? `<p class="modal-err selectable">${esc(err)}</p>` : ''}
         <div class="acts"><button class="btn ghost" data-m="cancel">Cancel</button><button class="btn primary" data-m="next">Continue</button></div>`);
@@ -216,20 +217,20 @@ function addCatalogFlow({ url = '', name = null, fromLink = false, importing = f
           <div class="cat-list">${p.entries.map((e) => `<div class="cat-li${e.existing ? ' have' : ''}">
             ${V.sourceIcon({ id: e.url, name: e.name || hostOf(e.url) })}<div class="grow"><div class="t">${esc(e.name || hostOf(e.url))}</div><code>${esc(e.url)}</code></div>
             ${e.existing ? '<span class="pill muted">Already added</span>' : e.enabled ? '' : '<span class="pill muted">Off</span>'}</div>`).join('')}</div>
-          <p>Only import lists from people you trust: games from these catalogs run on your computer.</p>
+          <p>Only import lists from people you trust: their modules will be shown to your students.</p>
           <div class="acts"><button class="btn ghost" data-m="cancel">${fresh.length ? 'Cancel' : 'Close'}</button>${fresh.length ? `<button class="btn primary" data-m="import">Add ${plural(fresh.length, 'catalog')}</button>` : ''}</div>`);
         return;
       }
       const title = p.name || name || p.publisher || hostOf(p.url);
       const already = p.existing && p.existingEnabled;
-      const more = p.gameCount > p.games.length ? ', …' : '';
+      const more = p.moduleCount > p.modules.length ? ', …' : '';
       show(`<div class="cat-head">${V.sourceIcon({ id: p.url, name: title, icon: p.icon, accent: p.accent }, 'src-ic xl')}
           <div><div class="kicker">${fromLink && !already ? 'Add this catalog?' : 'Catalog'}</div><h3>${esc(title)}</h3>${p.publisher && p.publisher !== title ? `<div class="pub">by ${esc(p.publisher)}</div>` : ''}</div></div>
         ${p.description ? `<p>${esc(p.description)}</p>` : ''}
-        <div class="cat-games"><b>${plural(p.gameCount, 'game')}</b>${p.games.length ? ` — ${p.games.map(esc).join(', ')}${more}` : ''}</div>
+        <div class="cat-games"><b>${plural(p.moduleCount, 'module')}</b>${p.modules.length ? ` — ${p.modules.map(esc).join(', ')}${more}` : ''}</div>
         <code class="cat-url selectable">${esc(p.url)}</code>
         ${already ? `<p class="cat-note">${icon('check')} You already have this catalog.</p>`
-          : fromLink ? `<p class="cat-note warn">${icon('info')} A link asked to add this catalog to ${esc(S.config.name)}. Only add catalogs from people you trust: their games run on your computer.</p>` : ''}
+          : fromLink ? `<p class="cat-note warn">${icon('info')} A link asked to add this catalog to ${esc(S.config.name)}. Only add catalogs from people you trust: their modules will be shown to your students, and interactive ones run on this computer.</p>` : ''}
         <div class="acts"><button class="btn ghost" data-m="cancel">${already ? 'Close' : 'Cancel'}</button>${already ? '' : `<button class="btn primary" data-m="add">${p.existing ? 'Turn it on' : 'Add catalog'}</button>`}</div>`);
       const m = ov.querySelector('.modal');
       if (m && p.accent) m.setAttribute('style', accentVars(p.accent));
@@ -244,7 +245,7 @@ function addCatalogFlow({ url = '', name = null, fromLink = false, importing = f
         return failed(String(e));
       }
       close();
-      toast({ title: `Added ${title}`, sub: `${plural(p.gameCount, 'game')} — find them on the home page.`, kind: 'ok' });
+      toast({ title: `Added ${title}`, sub: `${plural(p.moduleCount, 'module')} — find them under Modules.`, kind: 'ok' });
     };
     const importAll = async () => {
       show(`<h3>Adding catalogs…</h3><div class="modal-spin"><span class="spinner"></span></div>`);
@@ -311,23 +312,25 @@ function lightbox(shots, index) {
 
 // ---------------------------------------------------------------- routing & rendering
 
+/** Admin pages. (Toybox's library, game and downloads pages are no longer
+ *  reachable; their code goes with the game backend.) */
+const ADMIN_ROUTES = ['family', 'modules', 'module', 'news', 'settings'];
+
 function parseRoute() {
   const parts = location.hash.replace(/^#\/?/, '').split('/');
-  const name = parts[0] || 'home';
+  const name = parts[0] || 'modules';
   const id = parts[1] ? decodeURIComponent(parts[1]) : null;
-  return ['family', 'home', 'library', 'game', 'news', 'downloads', 'settings'].includes(name) ? { name, id } : { name: 'home', id: null };
+  return ADMIN_ROUTES.includes(name) ? { name, id } : { name: 'modules', id: null };
 }
 
 function pageHtml() {
   const r = S.route;
   switch (r.name) {
     case 'family': return P.familyPage();
-    case 'library': return V.libraryPage();
-    case 'game': return V.gamePage(r.id);
+    case 'module': return M.modulePage(r.id);
     case 'news': return V.newsPage();
-    case 'downloads': return V.downloadsPage();
     case 'settings': return V.settingsPage();
-    default: return V.homePage();
+    default: return M.modulesPage();
   }
 }
 
@@ -581,7 +584,7 @@ function adminSignIn() {
     },
     submit: async ({ password }) => {
       const v = await invoke('sign_in_admin', { password });
-      if (!['family', 'home', 'library', 'game', 'news', 'downloads', 'settings'].includes(location.hash.replace(/^#\/?/, '').split('/')[0])) location.hash = '#/family';
+      if (!ADMIN_ROUTES.includes(location.hash.replace(/^#\/?/, '').split('/')[0])) location.hash = '#/family';
       return v;
     },
   });
@@ -883,13 +886,17 @@ const actions = {
       ? (ids.length === 1
         ? `1 game from it is in your library. It stays there${installed ? ' and keeps working' : ''}, but won't get updates. Adding the catalog again reconnects it.`
         : `${ids.length} games from it are in your library. They stay there${installed ? ' (installed ones keep working)' : ''}, but won't get updates. Adding the catalog again reconnects them.`)
-      : 'Its games will no longer show up here. You can add it again later.';
+      : 'Its modules will no longer show up here. You can add it again later.';
     if (!(await confirmModal({ title: `Remove “${s.name}”?`, text, ok: 'Remove', danger: true }))) return;
     await call('remove_source', { id: sid });
     toast({ title: `Removed ${s.name}`, kind: 'ok', ms: 3000 });
   },
   'refresh-news'() {
     loadNews();
+  },
+  'mod-type'({ t }) {
+    S.modType = t;
+    render();
   },
   'lib-filter'({ f }) {
     S.libFilter = f;
@@ -971,6 +978,10 @@ document.addEventListener('change', (e) => {
   if (e.target.dataset.change === 'lock-minutes') {
     call('set_admin_lock_minutes', { minutes: Number(e.target.value) }).catch(() => {});
   }
+  if (e.target.dataset.change === 'mod-subject') {
+    S.modSubject = e.target.value;
+    render();
+  }
   if (e.target.dataset.change === 'lib-sort') {
     S.libSort = e.target.value;
     render();
@@ -1024,7 +1035,7 @@ const sResults = $('#search-results');
 function updateSearch() {
   const q = sInput.value;
   if (!q.trim()) { sResults.hidden = true; return; }
-  sResults.innerHTML = V.searchResults(q);
+  sResults.innerHTML = M.searchResults(q);
   sResults.hidden = false;
 }
 sInput.addEventListener('input', updateSearch);

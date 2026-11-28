@@ -1,5 +1,8 @@
-//! A catalog: one publisher's list of games, and which version of each is
-//! current. The launcher can follow several catalogs (see `sources`).
+//! A catalog: one publisher's list of learning modules (see `module`). The
+//! shell can follow several catalogs (see `sources`).
+//!
+//! `games` is Toybox's game list. It still parses (the dormant installer code
+//! uses it) but nothing in Brainbox shows it; it goes away with that code.
 
 use std::collections::HashMap;
 
@@ -7,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 use crate::location::{resolve_image, Location};
+use crate::module::Module;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,6 +38,10 @@ pub struct Catalog {
     #[serde(default)]
     pub accent: Option<String>,
 
+    #[serde(default)]
+    pub modules: Vec<Module>,
+
+    /// Legacy Toybox games (not shown).
     #[serde(default)]
     pub games: Vec<Game>,
 }
@@ -188,22 +196,30 @@ impl Game {
 
 pub fn parse(bytes: &[u8]) -> Result<Catalog> {
     let catalog: Catalog = serde_json::from_slice(bytes)?;
-    let mut seen = std::collections::HashSet::new();
-    for g in &catalog.games {
-        if g.id.trim().is_empty() {
-            return Err(Error::msg(format!("game \"{}\" has an empty id", g.name)));
-        }
-        if !g.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.') || g.id.starts_with('.') {
-            return Err(Error::msg(format!(
-                "game id \"{}\" may only contain letters, digits, '-', '_' and '.'",
-                g.id
-            )));
-        }
-        if !seen.insert(g.id.clone()) {
-            return Err(Error::msg(format!("duplicate game id \"{}\"", g.id)));
-        }
+    check_ids("game", catalog.games.iter().map(|g| (g.id.as_str(), g.name.as_str())))?;
+    check_ids("module", catalog.modules.iter().map(|m| (m.id.as_str(), m.title.as_str())))?;
+    for m in &catalog.modules {
+        m.validate()?;
     }
     Ok(catalog)
+}
+
+/// Ids are used in keys (`<source>:<id>`) and folder names: keep them simple
+/// and unique within the catalog.
+fn check_ids<'a>(what: &str, entries: impl Iterator<Item = (&'a str, &'a str)>) -> Result<()> {
+    let mut seen = std::collections::HashSet::new();
+    for (id, name) in entries {
+        if id.trim().is_empty() {
+            return Err(Error::msg(format!("{what} \"{name}\" has an empty id")));
+        }
+        if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.') || id.starts_with('.') {
+            return Err(Error::msg(format!("{what} id \"{id}\" may only contain letters, digits, '-', '_' and '.'")));
+        }
+        if !seen.insert(id) {
+            return Err(Error::msg(format!("duplicate {what} id \"{id}\"")));
+        }
+    }
+    Ok(())
 }
 
 /// What the UI gets: the game plus display-ready image URLs and computed flags.

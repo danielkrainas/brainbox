@@ -312,7 +312,7 @@ pub fn parse_any(bytes: &[u8]) -> Result<Parsed> {
             return Ok(Parsed::Export(serde_json::from_value(v)?));
         }
     }
-    Ok(Parsed::Catalog(crate::catalog::parse(bytes).map_err(|e| Error::msg(format!("That isn't a game catalog: {e}")))?))
+    Ok(Parsed::Catalog(crate::catalog::parse(bytes).map_err(|e| Error::msg(format!("That isn't a learning catalog: {e}")))?))
 }
 
 #[cfg(test)]

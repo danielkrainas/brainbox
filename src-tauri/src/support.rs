@@ -121,7 +121,7 @@ pub fn diagnostics(app: &AppHandle) -> String {
                 Some(c) if c.offline => format!("offline copy ({})", c.error.as_deref().unwrap_or("unknown error")),
                 Some(_) => "ok".to_string(),
             };
-            let games = c.and_then(|c| c.catalog.as_ref()).map(|c| format!(", {} games, version {}", c.games.len(), c.version)).unwrap_or_default();
+            let games = c.and_then(|c| c.catalog.as_ref()).map(|c| format!(", {} modules, version {}", c.modules.len(), c.version)).unwrap_or_default();
             let _ = writeln!(out, "  - [{}] {} <{}>: {health}{games}, checked {}", s.id, s.display_name(), s.url, ago(s.last_checked));
         }
     }

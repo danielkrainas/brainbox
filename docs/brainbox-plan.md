@@ -9,8 +9,8 @@ patterns. Update it as slices land.
 | # | Slice | Status |
 |---|-------|--------|
 | 1 | Rename to Brainbox; local profile store; first-run onboarding; chooser; student home stub; admin Family page | **done** |
-| 2 | Catalog model → learning modules (`modules[]` replaces `games[]`); module manifest; demo catalog rewritten | next |
-| 3 | Assignments (admin assigns modules to students) + student dashboard listing assigned modules | |
+| 2 | Catalog model → learning modules (`modules[]`); module manifest; admin Modules browser + module page; demo catalogs rewritten | **done** |
+| 3 | Assignments (admin assigns modules to students) + student dashboard listing assigned modules | next |
 | 4 | Module runtime: article (markdown/HTML), video, quiz, sandboxed HTML, external; record progress | |
 | 5 | Admin progress dashboard (all / per student, expandable detail, empty states) | |
 | 6 | Remove game-only code: installer, runner process mode, kept versions, downloads page, "Your games" sidebar | |
@@ -47,28 +47,58 @@ assignments/progress land.
 The student `id` is a random UUID and is the "local profile UUID" that
 anonymous progress events will carry. Never send `alias` or `firstName`.
 
-## Module manifest (proposal for slice 2)
+## Module manifest (`src-tauri/src/module.rs`)
 
-Catalog entries become modules. Catalog-level fields (`name`, `publisher`,
-`icon`, `accent`, …) are kept as-is.
+Catalog entries live in `modules[]`. Catalog-level fields (`name`,
+`publisher`, `icon`, `accent`, …) are unchanged from Toybox. `games[]` still
+parses for the dormant installer code and is never shown.
 
 ```json
 {
-  "id": "fractions-intro",
-  "title": "Introduction to fractions",
+  "id": "fractions-check",              // [A-Za-z0-9._-], unique per catalog
+  "title": "Fractions check",
+  "type": "quiz",                        // article | video | quiz | html | external
+  "entry": "quizzes/fractions.json",     // relative to the catalog
+  "version": "",                         // optional content revision
   "description": "…",
-  "subject": "math", "ages": "8-10", "tags": ["fractions"],
-  "icon": "…", "banner": "…",
-  "estimatedMinutes": 15,
-  "type": "quiz",                    // article | video | quiz | html | external
-  "entry": "fractions/quiz.json",    // relative to the catalog
-  "completion": { "mode": "score", "pass": 0.7 }  // view | score | manual | reported
+  "subject": "Math", "ages": "8-10", "tags": ["fractions"],
+  "estimatedMinutes": 5, "author": "…",
+  "icon": "…", "banner": "…", "featured": false,
+  "completion": { "mode": "score", "pass": 0.75 }
 }
 ```
 
-`html` modules run in a sandboxed window and report progress through a small
-postMessage API; `external` opens in the browser and can only be marked done
-manually.
+Completion modes and defaults by type:
+
+| mode | allowed for | default for |
+|------|-------------|-------------|
+| `view` (read / watched to the end) | article, video | article, video |
+| `score` (optional `pass`, 0-1) | quiz, html | quiz |
+| `reported` (module says it's done) | html | html |
+| `manual` (student/admin marks done) | any | external |
+
+`external` entries must resolve to http(s). A module is keyed across
+catalogs as `<sourceId>:<moduleId>`.
+
+One `type` and `entry` per module for now. If multi-step modules (read, then
+quiz) are wanted later, add an optional `steps[]` rather than overloading
+`entry`.
+
+### Draft runtime formats (finalised in slice 4)
+
+Quiz (`type: "quiz"`, see `examples/make-demo.py`):
+
+```json
+{ "title": "…", "shuffle": false, "questions": [
+  { "id": "q1", "type": "single",   "prompt": "…", "choices": ["…"], "answer": 1, "explain": "…" },
+  { "id": "q3", "type": "multiple", "prompt": "…", "choices": ["…"], "answer": [0, 1, 3] },
+  { "id": "q4", "type": "text",     "prompt": "…", "answer": ["2/4", "1/2"] }
+]}
+```
+
+HTML modules report to the shell with
+`parent.postMessage({ brainbox: 1, type, ... }, '*')` where `type` is
+`ready`, `progress` (`value` 0-1) or `complete` (optional `score` 0-1).
 
 ## Divergences from Toybox
 
@@ -81,6 +111,12 @@ manually.
   area. `body[data-mode]` switches between them.
 - **`brainbox://` links wait for an admin.** Add-catalog links queue in the
   backend until an admin signs in (students see a toast).
+- **The shell keeps its own theme.** Toybox switched to a neutral theme once
+  several catalogs were added; Brainbox always uses its config theme, so
+  `keepBranding` no longer does anything (remove it with the config cleanup).
+- **Game pages are unreachable.** The admin nav is Family / Modules /
+  Settings. Library, Downloads and game pages (and their JS) stay until
+  slice 6 removes the game backend.
 - **Self-update is off** (`updateUrl` is empty in `src-tauri/launcher.json`)
   until Brainbox has its own release feed and signing key.
 - **New identifier** (`dev.brainbox.app`), so Brainbox doesn't share a data

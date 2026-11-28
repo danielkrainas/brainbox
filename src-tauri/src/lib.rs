@@ -5,6 +5,7 @@ mod error;
 mod installer;
 mod library;
 mod location;
+mod module;
 mod news;
 mod profiles;
 mod runner;

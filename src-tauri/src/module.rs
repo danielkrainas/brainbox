@@ -1,0 +1,264 @@
+//! Learning modules: the entries of a Brainbox catalog.
+//!
+//! A module is one piece of learning (an article, a video, a quiz, an
+//! interactive HTML page, or an external link) with a single entry point.
+//! The shell is the engine: it renders every type itself (see the module
+//! runtime), except `external`, which opens in the system browser.
+//!
+//! ```json
+//! {
+//!   "id": "fractions-intro",
+//!   "title": "Introduction to fractions",
+//!   "type": "quiz",
+//!   "entry": "fractions/quiz.json",
+//!   "subject": "Math", "ages": "8-10", "estimatedMinutes": 10,
+//!   "completion": { "mode": "score", "pass": 0.7 }
+//! }
+//! ```
+//!
+//! Relative URLs (entry, icon, banner) resolve against the catalog.
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::{Error, Result};
+use crate::location::{resolve_image, Location};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ModuleKind {
+    /// Markdown (`.md`) or HTML to read.
+    Article,
+    /// A video file the shell plays.
+    Video,
+    /// A quiz definition (JSON) the shell runs and scores.
+    Quiz,
+    /// An interactive page run in a sandbox; it can report progress.
+    Html,
+    /// A web page opened in the system browser.
+    External,
+}
+
+/// How a module counts as completed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CompletionMode {
+    /// Opened and read / watched to the end.
+    View,
+    /// Scored at least `pass` (0-1). Quizzes and HTML modules.
+    Score,
+    /// The student (or admin) marks it done.
+    Manual,
+    /// The HTML module says so through the runtime API.
+    Reported,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Completion {
+    pub mode: CompletionMode,
+    /// Pass mark for `score`, 0-1. Without one, finishing counts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pass: Option<f32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Module {
+    pub id: String,
+    pub title: String,
+    #[serde(rename = "type")]
+    pub kind: ModuleKind,
+    /// The content: a file/URL for every type (relative to the catalog).
+    pub entry: String,
+    /// Content revision, recorded with progress so a parent can tell an
+    /// attempt at an older version apart. Free text.
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub description: String,
+
+    // ---- Optional metadata ----
+    #[serde(default)]
+    pub subject: Option<String>,
+    /// Suggested ages, free text ("8-10", "7+").
+    #[serde(default)]
+    pub ages: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub estimated_minutes: Option<u32>,
+    #[serde(default)]
+    pub author: Option<String>,
+    #[serde(default)]
+    pub icon: Option<String>,
+    /// Wide 16:9 artwork for cards.
+    #[serde(default)]
+    pub banner: Option<String>,
+    #[serde(default)]
+    pub featured: bool,
+    /// Defaults by type; see [`Module::completion`].
+    #[serde(default, rename = "completion")]
+    pub completion_rule: Option<Completion>,
+}
+
+impl Module {
+    /// The completion rule, filling in the default for the type.
+    pub fn completion(&self) -> Completion {
+        self.completion_rule.unwrap_or(Completion {
+            mode: match self.kind {
+                ModuleKind::Article | ModuleKind::Video => CompletionMode::View,
+                ModuleKind::Quiz => CompletionMode::Score,
+                ModuleKind::Html => CompletionMode::Reported,
+                ModuleKind::External => CompletionMode::Manual,
+            },
+            pass: None,
+        })
+    }
+
+    /// Checks beyond what serde enforces. `what` names the module in errors.
+    pub fn validate(&self) -> Result<()> {
+        let what = format!("module \"{}\"", self.id);
+        if self.title.trim().is_empty() {
+            return Err(Error::msg(format!("{what} has no title")));
+        }
+        if self.entry.trim().is_empty() {
+            return Err(Error::msg(format!("{what} has no entry")));
+        }
+        let c = self.completion();
+        let ok = match c.mode {
+            CompletionMode::View => matches!(self.kind, ModuleKind::Article | ModuleKind::Video),
+            CompletionMode::Score => matches!(self.kind, ModuleKind::Quiz | ModuleKind::Html),
+            CompletionMode::Reported => self.kind == ModuleKind::Html,
+            CompletionMode::Manual => true,
+        };
+        if !ok {
+            return Err(Error::msg(format!("{what}: completion mode {:?} doesn't apply to {:?} modules", c.mode, self.kind).to_lowercase()));
+        }
+        if let Some(p) = c.pass {
+            if c.mode != CompletionMode::Score || !(0.0..=1.0).contains(&p) {
+                return Err(Error::msg(format!("{what}: \"pass\" must be between 0 and 1, with mode \"score\"")));
+            }
+        }
+        Ok(())
+    }
+
+    /// The entry as a location. `external` modules must be web pages.
+    pub fn entry_location(&self, base: Option<&Location>) -> Result<Location> {
+        let loc = Location::parse(self.entry.trim(), base)?;
+        if self.kind == ModuleKind::External && !matches!(loc, Location::Remote(_)) {
+            return Err(Error::msg(format!("{} is an external module, so its entry must be a web address", self.title)));
+        }
+        Ok(loc)
+    }
+}
+
+/// What the UI gets: display-ready URLs and the effective completion rule.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModuleView {
+    /// `<sourceId>:<moduleId>`, unique across catalogs.
+    pub id: String,
+    pub source_id: String,
+    pub module_id: String,
+    pub title: String,
+    #[serde(rename = "type")]
+    pub kind: ModuleKind,
+    pub entry: Option<String>,
+    /// Why the entry can't be used, if it can't.
+    pub entry_error: Option<String>,
+    pub version: String,
+    pub description: String,
+    pub subject: Option<String>,
+    pub ages: Option<String>,
+    pub tags: Vec<String>,
+    pub estimated_minutes: Option<u32>,
+    pub author: Option<String>,
+    pub icon: Option<String>,
+    pub banner: Option<String>,
+    pub featured: bool,
+    pub completion: Completion,
+}
+
+impl ModuleView {
+    pub fn from_module(m: &Module, base: Option<&Location>, source_id: &str) -> Self {
+        let entry = m.entry_location(base);
+        ModuleView {
+            id: key(source_id, &m.id),
+            source_id: source_id.to_string(),
+            module_id: m.id.clone(),
+            title: m.title.clone(),
+            kind: m.kind,
+            entry_error: entry.as_ref().err().map(|e| e.to_string()),
+            entry: entry.ok().map(|l| l.display()),
+            version: m.version.clone(),
+            description: m.description.clone(),
+            subject: m.subject.clone().filter(|s| !s.trim().is_empty()),
+            ages: m.ages.clone().filter(|s| !s.trim().is_empty()),
+            tags: m.tags.clone(),
+            estimated_minutes: m.estimated_minutes,
+            author: m.author.clone().filter(|s| !s.trim().is_empty()),
+            icon: resolve_image(&m.icon, base),
+            banner: resolve_image(&m.banner, base),
+            featured: m.featured,
+            completion: m.completion(),
+        }
+    }
+}
+
+/// A module's key across catalogs. Same shape as library game keys.
+pub fn key(source_id: &str, module_id: &str) -> String {
+    crate::library::game_key(source_id, module_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::catalog::parse;
+
+    use super::*;
+
+    fn one(json: &str) -> Result<Module> {
+        let c = parse(format!(r#"{{"modules":[{json}]}}"#).as_bytes())?;
+        Ok(c.modules.into_iter().next().unwrap())
+    }
+
+    #[test]
+    fn parses_the_doc_example() {
+        let m = one(r#"{"id":"fractions-intro","title":"Introduction to fractions","type":"quiz","entry":"fractions/quiz.json",
+            "subject":"Math","ages":"8-10","estimatedMinutes":10,"completion":{"mode":"score","pass":0.7}}"#).unwrap();
+        assert_eq!(m.kind, ModuleKind::Quiz);
+        assert_eq!(m.completion(), Completion { mode: CompletionMode::Score, pass: Some(0.7) });
+        let base = Location::parse("https://cdn.example.com/learn/catalog.json", None).unwrap();
+        let v = ModuleView::from_module(&m, Some(&base), "s1");
+        assert_eq!(v.id, "s1:fractions-intro");
+        assert_eq!(v.entry.as_deref(), Some("https://cdn.example.com/learn/fractions/quiz.json"));
+    }
+
+    #[test]
+    fn completion_defaults_by_type() {
+        let mode = |t: &str| one(&format!(r#"{{"id":"a","title":"A","type":"{t}","entry":"https://x/a"}}"#)).unwrap().completion().mode;
+        assert_eq!(mode("article"), CompletionMode::View);
+        assert_eq!(mode("video"), CompletionMode::View);
+        assert_eq!(mode("quiz"), CompletionMode::Score);
+        assert_eq!(mode("html"), CompletionMode::Reported);
+        assert_eq!(mode("external"), CompletionMode::Manual);
+    }
+
+    #[test]
+    fn rejects_bad_modules() {
+        assert!(one(r#"{"id":"a","title":"A","type":"podcast","entry":"x"}"#).is_err(), "unknown type");
+        assert!(one(r#"{"id":"a","title":" ","type":"article","entry":"x"}"#).is_err(), "blank title");
+        assert!(one(r#"{"id":"a","title":"A","type":"article","entry":""}"#).is_err(), "blank entry");
+        assert!(one(r#"{"id":"a","title":"A","type":"article","entry":"x","completion":{"mode":"score"}}"#).is_err());
+        assert!(one(r#"{"id":"a","title":"A","type":"quiz","entry":"x","completion":{"mode":"score","pass":70}}"#).is_err());
+        assert!(one(r#"{"id":"a:b","title":"A","type":"article","entry":"x"}"#).is_err(), "bad id");
+        assert!(parse(br#"{"modules":[{"id":"a","title":"A","type":"article","entry":"x"},{"id":"a","title":"B","type":"video","entry":"y"}]}"#).is_err());
+    }
+
+    #[test]
+    fn external_modules_must_be_web_pages() {
+        let m = one(r#"{"id":"a","title":"A","type":"external","entry":"page.html"}"#).unwrap();
+        let local = Location::parse("/tmp/catalog.json", None).unwrap();
+        let v = ModuleView::from_module(&m, Some(&local), "s");
+        assert!(v.entry.is_none() && v.entry_error.is_some());
+    }
+}

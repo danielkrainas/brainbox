@@ -715,3 +715,23 @@ body[data-mode="screen"] .nav-arrows { display: none; }
 .row-acts .btn.icon.subtle:hover { background: var(--surface-2); color: var(--danger); }
 .set-empty { padding: 16px 0 18px; color: var(--text-faint); border-top: 1px solid var(--border); }
 .sidebar button.nav-item { width: 100%; text-align: left; }
+
+/* ==========================================================================
+   Modules
+   ========================================================================== */
+
+.type-chip { background: var(--surface-3); color: var(--text-dim); }
+.type-chip.t-article { --tc: 200 70% 62%; }
+.type-chip.t-video { --tc: 350 70% 66%; }
+.type-chip.t-quiz { --tc: 40 85% 60%; }
+.type-chip.t-html { --tc: 275 65% 70%; }
+.type-chip.t-external { --tc: 160 45% 58%; }
+.type-chip:not(.glass) { background: hsl(var(--tc) / .14); color: hsl(var(--tc)); }
+.type-chip.glass { background: rgb(0 0 0 / .55); color: #fff; backdrop-filter: blur(6px); }
+.type-chip.glass .ic { color: hsl(var(--tc)); }
+.mod-card .corner { top: 10px; left: 10px; }
+.page .toolbar { margin-bottom: 22px; }
+.mod-list > .section:first-child { margin-top: 8px; }
+.entry-card { margin-top: 14px; padding: 14px 18px; }
+.entry-card .k { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--text-faint); margin-bottom: 6px; }
+.entry-card code { display: block; font-size: 12px; word-break: break-all; color: var(--text-dim); }
