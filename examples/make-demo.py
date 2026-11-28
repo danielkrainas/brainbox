@@ -120,7 +120,7 @@ FRACTIONS_QUIZ = {
         {
             "id": "q3",
             "type": "multiple",
-            "prompt": "Which of these are equal to 1/2? (Pick all that apply.)",
+            "prompt": "Which of these are equal to 1/2?",
             "choices": ["2/4", "3/6", "2/3", "4/8"],
             "answer": [0, 1, 3],
         },

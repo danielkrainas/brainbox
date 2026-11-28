@@ -22,7 +22,7 @@ export function playerScreen() {
     <header class="pl-bar">
       ${backButton()}
       <div class="pl-title">${typeChip(m)}<h1>${esc(m.title)}</h1></div>
-      <div class="pl-right">${p.preview ? '<span class="chip">Preview</span>' : ''}</div>
+      <div class="pl-right"><div class="pl-progress" data-pl-progress hidden><i></i></div><span class="pl-status" data-pl-status></span>${p.preview ? '<span class="chip">Preview</span>' : ''}</div>
     </header>
     <div class="pl-body">${body(p.content)}</div>
   </div>`;
@@ -40,6 +40,13 @@ function body(c) {
       return `<article class="pl-article selectable">${c.html || ''}</article><div class="pl-end" data-pl-end></div>`;
     case 'video':
       return `<div class="pl-video"><video controls preload="metadata" src="${esc(c.src)}"></video></div>`;
+    case 'quiz':
+      return `<div class="pl-quiz" data-quiz></div>`;
+    case 'html':
+      // No allow-same-origin: the module gets an opaque origin, so it can't
+      // touch Brainbox, its storage or its IPC. It talks to us only through
+      // postMessage (see onModuleMessage).
+      return `<div class="pl-frame-wrap"><iframe class="pl-frame" sandbox="allow-scripts" referrerpolicy="no-referrer" src="${esc(c.src)}" title="${esc(m.title)}"></iframe></div>`;
     case 'external':
       return `<div class="scr-center"><div class="pl-card">
           <div class="empty-ic">${icon('external')}</div>
@@ -53,11 +60,208 @@ function body(c) {
   }
 }
 
+// ---------------------------------------------------------------- quiz
+
+let quiz = null; // { id, view, order, i, responses, result, pass, el }
+
+function shuffled(n) {
+  const a = [...Array(n).keys()];
+  for (let i = n - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+function startQuiz(el, content) {
+  const v = content.quiz;
+  quiz = {
+    id: content.module.id,
+    view: v,
+    order: v.shuffle ? shuffled(v.questions.length) : [...v.questions.keys()],
+    i: 0,
+    responses: {},
+    result: null,
+    busy: false,
+    pass: content.module.completion?.pass ?? null,
+    el,
+  };
+  el.onclick = onQuizClick;
+  el.oninput = (e) => {
+    if (e.target.matches('[data-qz-text]')) {
+      quiz.responses[current().id] = e.target.value;
+      quiz.el.querySelector('[data-qz="next"]').disabled = !answered(current());
+    }
+  };
+  el.onkeydown = (e) => {
+    if (e.key === 'Enter' && e.target.matches('[data-qz-text]') && answered(current())) next();
+  };
+  drawQuiz();
+}
+
+const current = () => quiz.view.questions[quiz.order[quiz.i]];
+
+function answered(q) {
+  const r = quiz.responses[q.id];
+  if (q.type === 'multiple') return Array.isArray(r) && r.length > 0;
+  if (q.type === 'text') return typeof r === 'string' && r.trim() !== '';
+  return r != null;
+}
+
+function drawQuiz() {
+  if (quiz.result) return drawResult();
+  const q = current();
+  const n = quiz.view.questions.length;
+  const last = quiz.i === n - 1;
+  const r = quiz.responses[q.id];
+  const picked = (i) => (q.type === 'multiple' ? (r || []).includes(i) : r === i);
+  const input = q.type === 'text'
+    ? `<input class="input qz-text" data-qz-text type="text" value="${esc(r || '')}" placeholder="Type your answer" autocomplete="off" spellcheck="false">`
+    : `<div class="qz-choices" role="${q.type === 'multiple' ? 'group' : 'radiogroup'}">${q.choices.map((c, i) => `
+        <button class="qz-choice${picked(i) ? ' on' : ''} ${q.type}" data-qz-choice="${i}" role="${q.type === 'multiple' ? 'checkbox' : 'radio'}" aria-checked="${picked(i)}">
+          <span class="qz-key">${i < 9 ? i + 1 : ''}</span><span class="qz-mark"></span><span class="qz-label">${esc(c)}</span></button>`).join('')}</div>`;
+  quiz.el.innerHTML = `<div class="qz">
+    <div class="qz-top"><span>Question ${quiz.i + 1} of ${n}</span>
+      <div class="qz-dots">${quiz.order.map((_, k) => `<i class="${k === quiz.i ? 'on' : answered(quiz.view.questions[quiz.order[k]]) ? 'done' : ''}"></i>`).join('')}</div></div>
+    <h2 class="qz-prompt selectable">${esc(q.prompt)}</h2>
+    ${q.type === 'multiple' ? '<p class="qz-hint">Pick all that apply.</p>' : ''}
+    ${input}
+    <div class="qz-acts">
+      ${quiz.i > 0 ? `<button class="btn ghost lg" data-qz="back">${icon('back')} Back</button>` : '<span></span>'}
+      <button class="btn primary lg" data-qz="next"${answered(q) && !quiz.busy ? '' : ' disabled'}>${quiz.busy ? '<span class="spinner"></span> Checking…' : last ? 'Finish' : `Next ${icon('forward')}`}</button>
+    </div>
+  </div>`;
+  quiz.el.querySelector('[data-qz-text]')?.focus();
+}
+
+function pick(i) {
+  const q = current();
+  if (q.type === 'text' || i >= q.choices.length) return;
+  if (q.type === 'multiple') {
+    const set = new Set(quiz.responses[q.id] || []);
+    set.has(i) ? set.delete(i) : set.add(i);
+    quiz.responses[q.id] = [...set].sort((a, b) => a - b);
+  } else {
+    quiz.responses[q.id] = i;
+  }
+  drawQuiz();
+}
+
+async function next() {
+  if (!answered(current()) || quiz.busy) return;
+  if (quiz.i < quiz.view.questions.length - 1) {
+    quiz.i++;
+    return drawQuiz();
+  }
+  quiz.busy = true;
+  drawQuiz();
+  const q = quiz;
+  try {
+    q.result = await T.core.invoke('submit_quiz', { id: q.id, responses: q.responses });
+  } catch (e) {
+    q.busy = false;
+    if (quiz === q) drawQuiz();
+    T.core.invoke('log_ui', { level: 'warn', message: `submit_quiz failed: ${e}` }).catch(() => {});
+    return;
+  }
+  q.busy = false;
+  if (quiz === q) drawQuiz();
+}
+
+function onQuizClick(e) {
+  const c = e.target.closest('[data-qz-choice]');
+  if (c) return pick(Number(c.dataset.qzChoice));
+  const a = e.target.closest('[data-qz]')?.dataset.qz;
+  if (a === 'back' && quiz.i > 0) { quiz.i--; drawQuiz(); }
+  if (a === 'next') next();
+  if (a === 'retry') {
+    Object.assign(quiz, { i: 0, responses: {}, result: null, order: quiz.view.shuffle ? shuffled(quiz.view.questions.length) : quiz.order });
+    drawQuiz();
+  }
+}
+
+function answerText(q, ans) {
+  if (q.type === 'text') return (Array.isArray(ans) ? ans : [ans]).filter(Boolean).join(' or ');
+  return (Array.isArray(ans) ? ans : [ans]).map((i) => q.choices[i]).filter((x) => x != null).join(', ');
+}
+
+function drawResult() {
+  const r = quiz.result;
+  const pct = Math.round(r.score * 100);
+  const passed = quiz.pass == null || r.score >= quiz.pass;
+  const byId = Object.fromEntries(r.questions.map((x) => [x.id, x]));
+  const review = quiz.order.map((k) => {
+    const q = quiz.view.questions[k];
+    const res = byId[q.id];
+    return `<li class="${res.correct ? 'ok' : 'miss'}">
+      <div class="qr-head"><span class="qr-ic">${icon(res.correct ? 'check' : 'x')}</span><span class="selectable">${esc(q.prompt)}</span></div>
+      <div class="qr-body">
+        <div>Your answer: <b>${esc(answerText(q, quiz.responses[q.id]) || '—')}</b></div>
+        ${res.correct ? '' : `<div>Right answer: <b>${esc(answerText(q, res.answer))}</b></div>`}
+        ${res.explain ? `<div class="qr-explain">${esc(res.explain)}</div>` : ''}
+      </div></li>`;
+  }).join('');
+  quiz.el.innerHTML = `<div class="qz qz-result">
+    <div class="qz-score ${passed ? 'pass' : 'try'}"><div class="big">${pct}%</div>
+      <div><h2>${passed ? (pct === 100 ? 'Perfect score!' : 'Great job!') : 'Good try!'}</h2>
+      <p>You got ${r.correct} of ${r.total} right.${passed ? '' : quiz.pass != null ? ` You need ${Math.round(quiz.pass * 100)}% to finish this one. Have another go!` : ''}</p></div></div>
+    <ol class="qz-review">${review}</ol>
+    <div class="qz-acts"><button class="btn ghost lg" data-qz="retry">${icon('refresh')} Try again</button>
+      <button class="btn primary lg" data-action="close-player">Done</button></div>
+  </div>`;
+}
+
+/** Number keys pick choices while a quiz question is showing. */
+document.addEventListener('keydown', (e) => {
+  if (!quiz || quiz.result || !document.body.contains(quiz.el) || e.target.matches?.('input, textarea')) return;
+  if (/^[1-9]$/.test(e.key)) pick(Number(e.key) - 1);
+  // (A focused button handles Enter itself, as a click.)
+  if (e.key === 'Enter' && !e.target.closest?.('button') && answered(current())) next();
+});
+
+// ---------------------------------------------------------------- HTML modules
+
+let onMessage = null;
+
+/** Messages from a sandboxed module: { brainbox: 1, type, ... }. */
+function onModuleMessage(root, d) {
+  const bar = root.querySelector('[data-pl-progress]');
+  const status = root.querySelector('[data-pl-status]');
+  if (d.type === 'progress' && typeof d.value === 'number') {
+    const v = Math.max(0, Math.min(1, d.value));
+    bar.hidden = false;
+    bar.querySelector('i').style.width = `${v * 100}%`;
+  }
+  if (d.type === 'complete') {
+    bar.hidden = false;
+    bar.querySelector('i').style.width = '100%';
+    const score = typeof d.score === 'number' ? ` · ${Math.round(Math.max(0, Math.min(1, d.score)) * 100)}%` : '';
+    status.innerHTML = `${icon('check')} Finished${score}`;
+    status.classList.add('done');
+  }
+}
+
 /** Wire up a freshly rendered player. */
 export function mount(root) {
   // Take focus so Escape/space work straight away (the button that opened
   // the player is gone from the page).
   root.querySelector('.player')?.focus({ preventScroll: true });
+
+  quiz = null;
+  const qel = root.querySelector('[data-quiz]');
+  if (qel && S.player?.content?.quiz) startQuiz(qel, S.player.content);
+
+  if (onMessage) window.removeEventListener('message', onMessage);
+  onMessage = null;
+  const frame = root.querySelector('.pl-frame');
+  if (frame) {
+    onMessage = (e) => {
+      // Only our module's frame, only our message shape.
+      if (e.source !== frame.contentWindow || e.data?.brainbox !== 1 || typeof e.data.type !== 'string') return;
+      onModuleMessage(root, e.data);
+    };
+    window.addEventListener('message', onMessage);
+  }
   const video = root.querySelector('.pl-video video');
   if (video) {
     video.addEventListener('error', () => {

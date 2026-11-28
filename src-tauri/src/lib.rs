@@ -10,6 +10,7 @@ mod location;
 mod module;
 mod news;
 mod profiles;
+mod quiz;
 mod runner;
 mod selfupdate;
 mod session;
@@ -567,34 +568,45 @@ struct ModuleContent {
     src: String,
     /// Articles: sanitised HTML.
     html: Option<String>,
+    /// Quizzes: the questions, without answers.
+    quiz: Option<quiz::QuizView>,
+}
+
+/// An admin may open any module; a student only their own assignments.
+fn check_can_open(app: &AppHandle, id: &str) -> Result<()> {
+    let st = state(app);
+    let student = match &*st.session.lock().unwrap() {
+        Session::Student { id } => Some(id.clone()),
+        _ => None,
+    };
+    match student {
+        Some(sid) if st.assignments.lock().unwrap().for_student(&sid).iter().any(|a| a.id == id) => Ok(()),
+        Some(_) => Err(Error::msg("This module isn't assigned to you.")),
+        None => st.require_admin(app),
+    }
+}
+
+/// A module of a loaded catalog, its entry, and its source id.
+fn open_module(app: &AppHandle, id: &str) -> Result<(module::Module, location::Location, location::Location, String)> {
+    let st = state(app);
+    let (m, base) = st.module_and_base(id).ok_or_else(|| Error::msg("This module isn't available right now. Its catalog may be offline or turned off."))?;
+    let entry = m.entry_location(Some(&base))?;
+    let source_id = library::split_key(id).map(|(s, _)| s.to_string()).unwrap_or_default();
+    Ok((m, base, entry, source_id))
+}
+
+async fn load_quiz(app: &AppHandle, entry: &location::Location) -> Result<quiz::Quiz> {
+    let bytes = content::fetch_cached(&state(app), entry).await.map_err(|e| Error::msg(format!("Couldn't load this quiz: {e}")))?;
+    quiz::parse(&bytes)
 }
 
 /// Load a module for the player: an admin previewing anything, or a
 /// student opening one of their assignments.
 #[tauri::command]
 async fn load_module(app: AppHandle, id: String) -> Result<ModuleContent> {
-    {
-        let st = state(&app);
-        let student = match &*st.session.lock().unwrap() {
-            Session::Student { id } => Some(id.clone()),
-            _ => None,
-        };
-        match student {
-            Some(sid) => {
-                if !st.assignments.lock().unwrap().for_student(&sid).iter().any(|a| a.id == id) {
-                    return Err(Error::msg("This module isn't assigned to you."));
-                }
-            }
-            None => st.require_admin(&app)?,
-        }
-    }
-    let (m, base_loc, source_id) = {
-        let st = state(&app);
-        let (m, base) = st.module_and_base(&id).ok_or_else(|| Error::msg("This module isn't available right now. Its catalog may be offline or turned off."))?;
-        (m, base, library::split_key(&id).map(|(s, _)| s.to_string()).unwrap_or_default())
-    };
+    check_can_open(&app, &id)?;
+    let (m, base_loc, entry, source_id) = open_module(&app, &id)?;
     let view = module::ModuleView::from_module(&m, Some(&base_loc), &source_id);
-    let entry = m.entry_location(Some(&base_loc))?;
     let base = content::module_base(&source_id, &m.id);
     let (_, name) = content::entry_parts(&entry)?;
     let src = match (m.kind, &entry) {
@@ -609,7 +621,23 @@ async fn load_module(app: AppHandle, id: String) -> Result<ModuleContent> {
     } else {
         None
     };
-    Ok(ModuleContent { module: view, base, src, html })
+    let quiz = match m.kind {
+        module::ModuleKind::Quiz => Some(load_quiz(&app, &entry).await?.view()),
+        _ => None,
+    };
+    Ok(ModuleContent { module: view, base, src, html, quiz })
+}
+
+/// Score a quiz attempt. `responses`: question id -> choice index, list of
+/// indices, or text.
+#[tauri::command]
+async fn submit_quiz(app: AppHandle, id: String, responses: HashMap<String, serde_json::Value>) -> Result<quiz::QuizResult> {
+    check_can_open(&app, &id)?;
+    let (m, _, entry, _) = open_module(&app, &id)?;
+    if m.kind != module::ModuleKind::Quiz {
+        return Err(Error::msg("This module isn't a quiz."));
+    }
+    Ok(load_quiz(&app, &entry).await?.score(&responses))
 }
 
 // ---------------------------------------------------------------- launcher self-update
@@ -1017,6 +1045,7 @@ pub fn run() {
             assign_modules,
             unassign_modules,
             load_module,
+            submit_quiz,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Brainbox")
