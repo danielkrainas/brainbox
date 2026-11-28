@@ -1,4 +1,5 @@
 mod assignments;
+mod backup;
 mod catalog;
 mod catalogs;
 mod config;
@@ -446,6 +447,82 @@ fn reset_local_data(app: AppHandle, confirm: String) -> Result<()> {
     let _ = app.emit("progress://changed", ());
     set_session(&app, Session::None);
     Ok(())
+}
+
+// ---------------------------------------------------------------- backup & restore
+
+/// Save everything local (profiles, assignments, progress, catalogs,
+/// settings) to a file in Downloads. Returns its path.
+#[tauri::command]
+fn export_backup(app: AppHandle) -> Result<String> {
+    let st = state(&app);
+    st.require_admin(&app)?;
+    let b = backup::Backup::new(
+        &app.package_info().version.to_string(),
+        &st.profiles.lock().unwrap(),
+        &st.assignments.lock().unwrap(),
+        &st.progress.lock().unwrap(),
+        &st.sources.lock().unwrap(),
+        &st.settings.lock().unwrap(),
+    );
+    let dir = app.path().download_dir().unwrap_or_else(|_| st.paths.data.clone());
+    let path = dir.join(format!("brainbox-backup-{}.json", util::ymd(util::now())));
+    write_atomic(&path, &serde_json::to_vec_pretty(&b)?)?;
+    let _ = app.opener().reveal_item_in_dir(&path);
+    log::info!("backup exported to {}", path.display());
+    Ok(path.display().to_string())
+}
+
+/// What a backup file holds, before restoring it.
+#[tauri::command]
+fn inspect_backup(contents: String) -> Result<backup::Summary> {
+    Ok(backup::Backup::parse(contents.as_bytes())?.summary())
+}
+
+/// Replace everything local with a backup. Like `reset_local_data` this is
+/// a recovery path (the admin password may be lost), so it needs no
+/// password, only `confirm` = "RESTORE". Afterwards nobody is signed in.
+#[tauri::command]
+fn restore_backup(app: AppHandle, contents: String, confirm: String) -> Result<backup::Summary> {
+    if confirm.trim() != "RESTORE" {
+        return Err(Error::msg("Type RESTORE to confirm."));
+    }
+    let b = backup::Backup::parse(contents.as_bytes())?;
+    let st = state(&app);
+    let (sources, assignments, progress) = b.plan(&st.sources.lock().unwrap())?;
+    {
+        let mut cur_sources = st.sources.lock().unwrap();
+        let mut cur_profiles = st.profiles.lock().unwrap();
+        let mut cur_assignments = st.assignments.lock().unwrap();
+        let mut cur_progress = st.progress.lock().unwrap();
+        let mut cur_settings = st.settings.lock().unwrap();
+        sources.save(&st.paths.sources_file)?;
+        b.settings.save(&st.paths.settings_file)?;
+        match std::fs::remove_dir_all(&st.paths.progress_dir) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+        for (id, p) in &progress {
+            p.save(&st.paths.progress_file(id))?;
+        }
+        assignments.save(&st.paths.assignments_file)?;
+        // Profiles last: until they're written, the old admin password works.
+        b.profiles.save(&st.paths.profiles_file)?;
+        *cur_sources = sources;
+        *cur_settings = b.settings.clone();
+        *cur_progress = progress;
+        *cur_assignments = assignments;
+        *cur_profiles = b.profiles.clone();
+    }
+    *st.attempts.lock().unwrap() = Default::default();
+    log::warn!("restored a backup from {} (unix time)", b.created_at);
+    for ev in ["profiles://changed", "assignments://changed", "progress://changed"] {
+        let _ = app.emit(ev, ());
+    }
+    set_session(&app, Session::None);
+    let h = app.clone();
+    tauri::async_runtime::spawn(async move { catalogs::refresh(&h, None).await });
+    Ok(b.summary())
 }
 
 // ---------------------------------------------------------------- module player
@@ -918,6 +995,9 @@ pub fn run() {
             change_admin_password,
             set_admin_lock_minutes,
             reset_local_data,
+            export_backup,
+            inspect_backup,
+            restore_backup,
             get_assignments,
             assign_modules,
             unassign_modules,

@@ -193,6 +193,13 @@ export function settingsPage() {
         `<button class="btn sm ghost" data-action="open-path" data-which="data">${icon('folder')} Open</button>`)}
     </section>
 
+    <section class="set-group"><h2>Backup</h2>
+      ${row('Export a backup', 'Saves profiles, the admin password, assignments, progress and your catalog list to a file in Downloads. Keep it private: it has your students\' names and progress.',
+        `<button class="btn sm ghost" data-action="export-backup">${icon('download')} Export</button>`)}
+      ${row('Restore a backup', 'Replaces everything on this computer with a backup file. You\'ll sign in again with the backup\'s admin password.',
+        `<button class="btn sm ghost" data-action="restore-backup">${icon('upload')} Restore…</button>`)}
+    </section>
+
     <section class="set-group"><h2>Configuration</h2>
       ${row('Loaded from', `<code class="selectable">${esc(c?.source)}</code>${c?.warnings?.length ? `<br><span style="color:var(--warn)">${c.warnings.map(esc).join('<br>')}</span>` : ''}`,
         `<button class="btn sm ghost" data-action="reload-config">${icon('refresh')} Reload</button>`)}

@@ -829,3 +829,13 @@ body[data-mode="screen"] .nav-arrows { display: none; }
 .dash-none { color: var(--text-faint); background: var(--surface); border: 1px dashed var(--border-strong); border-radius: var(--radius-lg); padding: 18px; font-size: 13.5px; }
 .dash .empty-card { margin-top: 8px; }
 .dash .empty-card .btn, .page .empty-card .btn { margin-top: 10px; }
+
+/* Choice dialog (e.g. forgot password) */
+.choices { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; }
+.choice { display: flex; gap: 14px; align-items: flex-start; text-align: left; padding: 14px 16px; border-radius: var(--radius); border: 1px solid var(--border-strong); background: var(--surface); transition: border-color .12s, background .12s; }
+.choice:hover { border-color: rgb(var(--accent-rgb) / .6); background: var(--surface-3); }
+.choice .ic { margin-top: 2px; color: var(--accent); }
+.choice b { display: block; }
+.choice span span { display: block; color: var(--text-dim); font-size: 13px; margin-top: 2px; }
+.choice.danger .ic { color: var(--danger); }
+.ob-acts .link-btn { align-self: center; }

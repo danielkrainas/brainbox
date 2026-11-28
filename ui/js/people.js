@@ -60,7 +60,7 @@ function onboarding() {
         <li>${icon('check')}<span><b>You're the admin.</b> A password keeps assigning modules and viewing progress for grown-ups.</span></li>
         <li>${icon('check')}<span><b>Each learner gets a profile.</b> They pick it from the start screen. PINs are optional.</span></li>
       </ul>
-      <div class="ob-acts"><span></span><button class="btn primary lg" data-action="ob-next">Get started</button></div>`;
+      <div class="ob-acts"><button class="link-btn" data-action="restore-backup">Restoring from a backup?</button><button class="btn primary lg" data-action="ob-next">Get started</button></div>`;
   } else if (o.step === 1) {
     body = `<h1>Create an admin password</h1>
       <p class="lead">You'll need it to manage students, add catalogs and see progress.</p>

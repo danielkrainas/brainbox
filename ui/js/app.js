@@ -142,7 +142,11 @@ function formModal({ title, text = '', fields, ok = 'Save', danger = false, subm
         form.querySelector('input')?.select();
       }
     };
-    form.querySelector('input')?.focus();
+    // Focus once the click that opened this has finished (opening from
+    // another dialog's button otherwise leaves focus nowhere).
+    const first = form.querySelector('input');
+    first?.focus();
+    requestAnimationFrame(() => { if (document.activeElement !== first && document.body.contains(first)) first?.focus(); });
   });
 }
 
@@ -516,6 +520,73 @@ async function openPlayer(id, preview) {
 
 const studentById = (id) => S.profiles?.students.find((s) => s.id === id);
 
+/** Let the user pick a file; resolves to its text, or null if cancelled. */
+function pickFile(accept) {
+  return new Promise((resolve) => {
+    const inp = document.createElement('input');
+    inp.type = 'file';
+    inp.accept = accept;
+    inp.style.display = 'none';
+    document.body.appendChild(inp);
+    const done = (v) => { inp.remove(); resolve(v); };
+    inp.addEventListener('change', async () => done(inp.files[0] ? await inp.files[0].text() : null));
+    inp.addEventListener('cancel', () => done(null));
+    inp.click();
+  });
+}
+
+/** Buttons to choose between; resolves to the chosen id (undefined: cancel). */
+function choiceModal({ title, text, choices }) {
+  return new Promise((resolve) => {
+    const ov = $('#overlay');
+    ov.innerHTML = `<div class="modal" role="dialog"><h3>${esc(title)}</h3><p>${text}</p>
+      <div class="choices">${choices.map((c) => `<button class="choice${c.danger ? ' danger' : ''}" data-m="${esc(c.id)}">${icon(c.icon)}<span><b>${esc(c.label)}</b><span>${esc(c.sub)}</span></span></button>`).join('')}</div>
+      <div class="acts"><button class="btn ghost" data-m="">Cancel</button></div></div>`;
+    ov.hidden = false;
+    const done = (v) => {
+      ov.hidden = true;
+      ov.innerHTML = '';
+      ov.onclick = null;
+      closeOverlay = null;
+      resolve(v);
+    };
+    closeOverlay = () => done(undefined);
+    ov.onclick = (e) => {
+      const b = e.target.closest('[data-m]');
+      if (b) done(b.dataset.m || undefined);
+      else if (e.target === ov) done(undefined);
+    };
+  });
+}
+
+/** Restore everything from a backup file (works without the admin password). */
+async function restoreFlow() {
+  const contents = await pickFile('.json,application/json');
+  if (!contents) return false;
+  let sum;
+  try {
+    sum = await invoke('inspect_backup', { contents });
+  } catch (e) {
+    toast({ title: "Can't use that file", sub: String(e), kind: 'err', ms: 8000 });
+    return false;
+  }
+  const n = (x, w) => `${x} ${w}${x === 1 ? '' : 's'}`;
+  const when = new Date(sum.createdAt * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  const ok = await formModal({
+    title: 'Restore this backup?',
+    text: `Made ${esc(when)}: <b>${n(sum.students, 'student')}</b>, ${n(sum.assignments, 'assignment')}, ${n(sum.progressRecords, 'progress record')} and ${n(sum.catalogs, 'catalog')}.<br><br>
+      This <b>replaces</b> the profiles, admin password, assignments and progress on this computer. Afterwards, sign in with the admin password from the backup.<br><br>Type <b>RESTORE</b> to confirm.`,
+    fields: [{ name: 'confirm', label: 'Confirmation', placeholder: 'RESTORE' }],
+    ok: 'Restore',
+    danger: true,
+    submit: ({ confirm }) => invoke('restore_backup', { contents, confirm }),
+  });
+  if (!ok) return false;
+  S.onboard = { step: 0, password: '', confirm: '', students: [{ alias: '', firstName: '' }], error: '', busy: false };
+  toast({ title: 'Backup restored', sub: 'Sign in with the admin password from the backup.', kind: 'ok', ms: 8000 });
+  return true;
+}
+
 function resetFlow() {
   return formModal({
     title: `Reset ${S.config?.name || 'Brainbox'}?`,
@@ -541,7 +612,16 @@ function adminSignIn() {
     onExtra: async (m, close) => {
       if (m !== 'forgot') return;
       close(undefined);
-      if (await resetFlow()) toast({ title: `${S.config?.name || 'Brainbox'} was reset`, sub: 'Set it up again to continue.', kind: 'ok' });
+      const how = await choiceModal({
+        title: 'Forgot the admin password?',
+        text: "There's no online recovery: everything lives on this computer. You can restore a backup you saved earlier, or start over.",
+        choices: [
+          { id: 'restore', icon: 'upload', label: 'Restore a backup', sub: 'Brings back profiles, the admin password, assignments and progress from a backup file.' },
+          { id: 'reset', icon: 'trash', danger: true, label: 'Erase and start over', sub: 'Deletes every profile, assignment and progress record on this computer.' },
+        ],
+      });
+      if (how === 'restore') await restoreFlow();
+      if (how === 'reset' && (await resetFlow())) toast({ title: `${S.config?.name || 'Brainbox'} was reset`, sub: 'Set it up again to continue.', kind: 'ok' });
     },
     submit: async ({ password }) => {
       const v = await invoke('sign_in_admin', { password });
@@ -744,6 +824,13 @@ const actions = {
   },
   async 'mark-done'() {
     await PL.report('markDone');
+  },
+  async 'export-backup'() {
+    const path = await call('export_backup');
+    toast({ title: 'Backup saved', sub: `${path}\nIt contains your students' names and progress: keep it somewhere private.`, kind: 'ok', ms: 9000 });
+  },
+  async 'restore-backup'() {
+    await restoreFlow();
   },
   async 'change-password'() {
     const done = await formModal({
