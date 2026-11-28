@@ -2,8 +2,10 @@
 // home, and the admin "Family" page. Pure render functions like views.js.
 
 import { icon } from './icons.js';
-import { S } from './store.js';
-import { esc, hashHue, initials } from './util.js';
+import { S, assignmentsOf, catalogModule, source, unavailableReason, multi } from './store.js';
+import { esc, hashHue, initials, ago } from './util.js';
+import { art } from './views.js';
+import { TYPES, typeChip, typeIcon } from './modules.js';
 
 export const LOCK_CHOICES = [5, 10, 15, 30, 60];
 
@@ -103,20 +105,45 @@ function chooser() {
 
 // ---------------------------------------------------------------- student home
 
+const NEW_FOR = 3 * 86400; // "New" badge for this long after assigning
+
+/** An assigned module as a card: the live catalog entry, or its snapshot. */
+function assignedCard(a) {
+  const m = catalogModule(a.id);
+  const shown = m ? { ...m, name: m.title } : { id: a.id, name: a.title, type: a.type };
+  const fresh = Date.now() / 1000 - a.assignedAt < NEW_FOR;
+  const meta = [m?.subject || a.subject, m?.estimatedMinutes && `${m.estimatedMinutes} min`].filter(Boolean).map(esc).join(' · ');
+  return `<button class="card stu-card${m ? '' : ' unavailable'}" data-action="open-assigned" data-id="${esc(a.id)}">
+    <div class="art-wrap" style="position:relative">
+      ${art(shown)}
+      <div class="corner">${typeChip(shown, 'glass')}</div>
+      ${fresh && m ? '<span class="new-badge">New</span>' : ''}
+    </div>
+    <div class="body">
+      <div class="name">${esc(m?.title || a.title)}</div>
+      <div class="meta"><span class="dev">${m ? meta : 'Not available right now'}</span></div>
+    </div>
+  </button>`;
+}
+
 function studentHome() {
   const s = currentStudent();
+  const list = assignmentsOf(s.id);
+  const body = list.length
+    ? `<div class="grid">${list.map(assignedCard).join('')}</div>`
+    : `<div class="empty-card">
+        <div class="empty-ic">${icon('book')}</div>
+        <h3>No modules assigned yet</h3>
+        <p>When a grown-up assigns you something to learn, it will show up here.</p>
+      </div>`;
   return `<div class="stu">
       <header class="stu-head">
         <div class="stu-who">${avatar(s, 'lg')}<div><div class="kicker">Signed in</div><h1>Hi, ${esc(displayName(s))}!</h1></div></div>
         <button class="btn ghost" data-action="sign-out">${icon('users')} Switch user</button>
       </header>
       <section class="section">
-        <div class="section-head"><h2>Your modules</h2></div>
-        <div class="empty-card">
-          <div class="empty-ic">${icon('book')}</div>
-          <h3>No modules assigned yet</h3>
-          <p>When a grown-up assigns you something to learn, it will show up here.</p>
-        </div>
+        <div class="section-head"><h2>Your modules</h2>${list.length ? `<span class="link" style="cursor:default">${list.length}</span>` : ''}</div>
+        ${body}
       </section>
     </div>`;
 }
@@ -130,16 +157,20 @@ export function familyPage() {
   const row = (t, d, right = '') => `<div class="set-row"><div class="l"><div class="t">${t}</div>${d ? `<div class="d">${d}</div>` : ''}</div>${right}</div>`;
 
   const list = students.length
-    ? students.map((s) => `<div class="set-row stu-row">
-        ${avatar(s)}
-        <div class="l"><div class="t">${esc(s.alias)}</div><div class="d">${s.firstName ? `${esc(s.firstName)} · ` : ''}${s.hasPin ? 'PIN set' : 'No PIN'}</div></div>
+    ? students.map((s) => {
+      const n = assignmentsOf(s.id).length;
+      return `<div class="set-row stu-row">
+        <a class="stu-link" href="#/student/${encodeURIComponent(s.id)}">${avatar(s)}
+          <div class="l"><div class="t">${esc(s.alias)}</div><div class="d">${s.firstName ? `${esc(s.firstName)} · ` : ''}${n ? `${n} module${n === 1 ? '' : 's'}` : 'No modules'} · ${s.hasPin ? 'PIN set' : 'No PIN'}</div></div></a>
         <div class="row-acts">
+          <button class="btn sm primary" data-action="assign-student" data-id="${esc(s.id)}">Assign</button>
           <button class="btn sm ghost" data-action="edit-student" data-id="${esc(s.id)}">Edit</button>
           <button class="btn sm ghost" data-action="set-pin" data-id="${esc(s.id)}">${s.hasPin ? 'Change PIN' : 'Set PIN'}</button>
           ${s.hasPin ? `<button class="btn sm ghost" data-action="clear-pin" data-id="${esc(s.id)}">Clear PIN</button>` : ''}
           <button class="btn sm icon subtle" data-action="remove-student" data-id="${esc(s.id)}" title="Remove">${icon('trash')}</button>
         </div>
-      </div>`).join('')
+      </div>`;
+    }).join('')
     : `<div class="set-empty">No student profiles yet. Add one so they can sign in.</div>`;
 
   return `<div class="page settings">
@@ -154,6 +185,45 @@ export function familyPage() {
       ${row('Lock admin mode', 'Return to the start screen after this long without activity.',
         `<select class="select" data-change="lock-minutes">${choices.map((m) => `<option value="${m}"${m === lock ? ' selected' : ''}>${m} minutes</option>`).join('')}</select>`)}
       ${row('Lock now', 'Go back to the start screen.', `<button class="btn sm ghost" data-action="sign-out">${icon('lock')} Lock</button>`)}
+    </section>
+  </div>`;
+}
+
+// ---------------------------------------------------------------- admin: one student
+
+function assignmentRow(studentId, a) {
+  const m = catalogModule(a.id);
+  const why = unavailableReason(a);
+  const src = source(a.sourceId);
+  const sub = [TYPES[a.type]?.label, m?.subject || a.subject, multi() && src?.name, `assigned ${ago(a.assignedAt).toLowerCase()}`].filter(Boolean).map(esc).join(' · ');
+  const title = m ? `<a href="#/module/${encodeURIComponent(a.id)}">${esc(m.title)}</a>` : esc(a.title);
+  return `<div class="set-row asg-row${m ? '' : ' off'}">
+    ${typeIcon(m || a)}
+    <div class="l"><div class="t">${title}</div><div class="d">${sub}${why ? `<br><span class="warn-text">${esc(why)}</span>` : ''}</div></div>
+    <div class="row-acts"><button class="btn sm ghost" data-action="unassign" data-sid="${esc(studentId)}" data-mid="${esc(a.id)}">Unassign</button></div>
+  </div>`;
+}
+
+export function studentPage(id) {
+  const s = S.profiles?.students.find((x) => x.id === id);
+  if (!s) {
+    return `<div class="page"><div class="empty"><h3>Student not found</h3><p>This profile may have been removed.</p><a class="btn ghost" href="#/family">Back to Family</a></div></div>`;
+  }
+  const list = assignmentsOf(s.id);
+  return `<div class="page settings">
+    <div class="page-head">
+      <div class="stu-who">${avatar(s, 'lg')}<div><div class="kicker"><a href="#/family">Family</a></div><h1>${esc(s.alias)}</h1>
+        ${s.firstName ? `<div class="sub">${esc(s.firstName)}</div>` : ''}</div></div>
+      <div class="row-acts">
+        <button class="btn ghost" data-action="edit-student" data-id="${esc(s.id)}">Edit</button>
+        <button class="btn primary" data-action="assign-student" data-id="${esc(s.id)}">${icon('plus')} Assign modules</button>
+      </div>
+    </div>
+    <section class="set-group"><h2>Assigned modules</h2>
+      ${list.length ? list.map((a) => assignmentRow(s.id, a)).join('') : `<div class="set-empty">No modules assigned yet. Use <b>Assign modules</b> to pick some from your catalogs.</div>`}
+    </section>
+    <section class="set-group"><h2>Progress</h2>
+      <div class="set-empty">No progress yet. Progress appears here once ${esc(displayName(s))} starts working on modules.</div>
     </section>
   </div>`;
 }

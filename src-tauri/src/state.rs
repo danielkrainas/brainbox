@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::assignments::Assignments;
 use crate::catalog::{Catalog, Game};
+use crate::module::Module;
 use crate::config::LoadedConfig;
 use crate::error::{Error, Result};
 use crate::installer::Progress;
@@ -27,6 +29,8 @@ pub struct Paths {
     pub sources_file: PathBuf,
     /// Admin password + student profiles (see `profiles`).
     pub profiles_file: PathBuf,
+    /// Which modules each student is assigned (see `assignments`).
+    pub assignments_file: PathBuf,
 }
 
 impl Paths {
@@ -98,6 +102,7 @@ pub struct AppState {
     /// Who is signed in (memory only; every launch starts at the chooser).
     pub session: Mutex<Session>,
     pub attempts: Mutex<Attempts>,
+    pub assignments: Mutex<Assignments>,
 }
 
 impl AppState {
@@ -122,6 +127,38 @@ impl AppState {
         drop(store);
         let _ = app.emit("profiles://changed", ());
         Ok(out)
+    }
+
+    /// Mutate assignments, persist them, and notify the UI. The change is
+    /// only kept in memory if it saved.
+    pub fn update_assignments<T>(&self, app: &AppHandle, f: impl FnOnce(&mut Assignments) -> Result<T>) -> Result<T> {
+        let mut store = self.assignments.lock().unwrap();
+        let mut next = store.clone();
+        let out = f(&mut next)?;
+        next.save(&self.paths.assignments_file)?;
+        *store = next;
+        drop(store);
+        let _ = app.emit("assignments://changed", ());
+        Ok(out)
+    }
+
+    /// A module by key (`<sourceId>:<moduleId>`) from an enabled catalog,
+    /// with that catalog's URL.
+    pub fn find_module(&self, key: &str) -> Option<(String, Module, String)> {
+        let (source_id, module_id) = split_key(key)?;
+        let cats = self.catalogs.read().unwrap();
+        let m = cats.get(source_id)?.catalog.as_ref()?.modules.iter().find(|m| m.id == module_id)?.clone();
+        let url = self.sources.lock().unwrap().get(source_id)?.url.clone();
+        Some((source_id.to_string(), m, url))
+    }
+
+    /// Every module of the loaded catalogs, by key.
+    pub fn all_modules(&self) -> std::collections::HashMap<String, Module> {
+        let cats = self.catalogs.read().unwrap();
+        cats.iter()
+            .filter_map(|(sid, cs)| Some((sid, cs.catalog.as_ref()?)))
+            .flat_map(|(sid, c)| c.modules.iter().map(move |m| (crate::module::key(sid, &m.id), m.clone())))
+            .collect()
     }
 
     /// Fail unless admin mode is unlocked (and not idled out); counts as

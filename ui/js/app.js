@@ -1,5 +1,5 @@
 import { icon } from './icons.js';
-import { S, isAdmin, ACTIVE_PHASES, game, status, catalogGame, updatesAvailable, featured, entry, kept, libraryIds, sources, source, sourceName, multi } from './store.js';
+import { S, isAdmin, assignedTo, assignmentsOf, modules as allModules, catalogModule, ACTIVE_PHASES, game, status, catalogGame, updatesAvailable, featured, entry, kept, libraryIds, sources, source, sourceName, multi } from './store.js';
 import * as V from './views.js';
 import * as P from './people.js';
 import * as M from './modules.js';
@@ -142,6 +142,50 @@ function formModal({ title, text = '', fields, ok = 'Save', danger = false, subm
     };
     form.querySelector('input')?.focus();
   });
+}
+
+/**
+ * Pick any number of items. `groups`: [{ label?, items: [{ id, label, sub?, lead?, checked }] }]
+ * (`lead` is HTML shown before the label). Resolves to the Set of checked
+ * ids, or undefined when cancelled.
+ */
+function checklistModal({ title, text = '', groups, ok = 'Save', empty = 'Nothing to choose from.' }) {
+  return new Promise((resolve) => {
+    const ov = $('#overlay');
+    const items = groups.flatMap((g) => g.items);
+    const row = (it) => `<label class="check-row"><input type="checkbox" value="${esc(it.id)}"${it.checked ? ' checked' : ''}>
+      ${it.lead || ''}<span class="grow"><span class="t">${esc(it.label)}</span>${it.sub ? `<span class="s">${esc(it.sub)}</span>` : ''}</span></label>`;
+    const body = items.length
+      ? `<div class="check-list">${groups.filter((g) => g.items.length).map((g) => `${g.label ? `<div class="check-group">${esc(g.label)}</div>` : ''}${g.items.map(row).join('')}`).join('')}</div>`
+      : `<p class="check-empty">${esc(empty)}</p>`;
+    ov.innerHTML = `<div class="modal wide" role="dialog"><h3>${esc(title)}</h3>${text ? `<p>${text}</p>` : ''}${body}
+      <div class="acts"><button class="btn ghost" data-m="cancel">Cancel</button>${items.length ? `<button class="btn primary" data-m="ok">${esc(ok)}</button>` : ''}</div></div>`;
+    ov.hidden = false;
+    const done = (v) => {
+      ov.hidden = true;
+      ov.innerHTML = '';
+      ov.onclick = null;
+      closeOverlay = null;
+      resolve(v);
+    };
+    closeOverlay = () => done(undefined);
+    ov.onclick = (e) => {
+      const m = e.target.closest('[data-m]')?.dataset.m;
+      if (m === 'cancel' || e.target === ov) done(undefined);
+      else if (m === 'ok') done(new Set([...ov.querySelectorAll('input[type=checkbox]:checked')].map((i) => i.value)));
+    };
+    (ov.querySelector('input') || ov.querySelector('[data-m]'))?.focus();
+  });
+}
+
+/** Apply a checklist result: assign what was ticked, unassign what was
+ *  unticked. `args(ids)` builds the command arguments for a batch. */
+async function applyAssignments(args, before, after) {
+  const add = [...after].filter((x) => !before.has(x));
+  const remove = [...before].filter((x) => !after.has(x));
+  if (add.length) await call('assign_modules', args(add));
+  if (remove.length) await call('unassign_modules', args(remove));
+  return { added: add.length, removed: remove.length };
 }
 
 // ---------------------------------------------------------------- adding catalogs
@@ -314,7 +358,7 @@ function lightbox(shots, index) {
 
 /** Admin pages. (Toybox's library, game and downloads pages are no longer
  *  reachable; their code goes with the game backend.) */
-const ADMIN_ROUTES = ['family', 'modules', 'module', 'news', 'settings'];
+const ADMIN_ROUTES = ['family', 'student', 'modules', 'module', 'news', 'settings'];
 
 function parseRoute() {
   const parts = location.hash.replace(/^#\/?/, '').split('/');
@@ -327,6 +371,7 @@ function pageHtml() {
   const r = S.route;
   switch (r.name) {
     case 'family': return P.familyPage();
+    case 'student': return P.studentPage(r.id);
     case 'module': return M.modulePage(r.id);
     case 'news': return V.newsPage();
     case 'settings': return V.settingsPage();
@@ -479,6 +524,7 @@ async function loadSession() {
   const v = await invoke('get_session');
   S.profiles = v.profiles;
   S.session = v.session;
+  S.assignments = await invoke('get_assignments');
   if (wasAdmin && !isAdmin()) closeOverlay?.();
   if (!wasAdmin && isAdmin()) {
     lastInput = Date.now();
@@ -648,7 +694,7 @@ const forms = {
       S.onboard = { step: 0, password: '', confirm: '', students: [{ alias: '', firstName: '' }], error: '', busy: false };
       location.hash = '#/family';
       await loadSession();
-      toast({ title: 'All set!', sub: 'Next, add a catalog of learning modules.', kind: 'ok' });
+      toast({ title: 'All set!', sub: allModules().length ? 'Next, assign some modules to your students.' : 'Next, add a catalog of learning modules.', kind: 'ok' });
     } catch (e) {
       o.busy = false;
       o.error = String(e);
@@ -728,6 +774,53 @@ const actions = {
     if (!s || !(await confirmModal({ title: `Remove ${s.alias}?`, text: 'Their profile is deleted from this computer. This can\'t be undone.', ok: 'Remove', danger: true }))) return;
     await call('remove_student', { id });
     toast({ title: `Removed ${s.alias}`, ms: 3000 });
+  },
+  /** Module page: choose which students have this module. */
+  async 'assign-module'({ id }) {
+    const m = catalogModule(id);
+    const students = S.profiles?.students || [];
+    if (!m) return;
+    const before = new Set(assignedTo(id));
+    const picked = await checklistModal({
+      title: `Assign “${m.title}”`,
+      text: 'Choose who should do this module.',
+      groups: [{ items: students.map((s) => ({ id: s.id, label: s.alias, sub: s.firstName || '', lead: P.avatar(s, 'sm'), checked: before.has(s.id) })) }],
+      empty: 'Add a student on the Family page first.',
+    });
+    if (!picked) return;
+    const r = await applyAssignments((ids) => ({ studentIds: ids, moduleIds: [id] }), before, picked);
+    if (r.added || r.removed) toast({ title: 'Assignments saved', sub: m.title, kind: 'ok', ms: 3000 });
+  },
+  /** Student page: choose which modules a student has. */
+  async 'assign-student'({ id }) {
+    const s = S.profiles?.students.find((x) => x.id === id);
+    if (!s) return;
+    const before = new Set(assignmentsOf(id).map((a) => a.id).filter((mid) => catalogModule(mid)));
+    const groups = sources().filter((src) => src.enabled && src.loaded).map((src) => ({
+      label: multi() ? src.name : '',
+      items: allModules().filter((m) => m.sourceId === src.id).map((m) => ({
+        id: m.id, label: m.title, sub: [M.TYPES[m.type]?.label, m.subject, m.ages && `Ages ${m.ages}`].filter(Boolean).join(' · '),
+        lead: M.typeIcon(m), checked: before.has(m.id),
+      })),
+    }));
+    const picked = await checklistModal({
+      title: `Assign modules to ${s.alias}`,
+      groups,
+      empty: 'There are no modules yet. Add a catalog first.',
+    });
+    if (!picked) return;
+    const r = await applyAssignments((ids) => ({ studentIds: [id], moduleIds: ids }), before, picked);
+    if (r.added || r.removed) toast({ title: 'Assignments saved', sub: `${s.alias}: ${r.added ? `${r.added} added` : ''}${r.added && r.removed ? ', ' : ''}${r.removed ? `${r.removed} removed` : ''}`, kind: 'ok', ms: 3000 });
+  },
+  async unassign({ sid, mid }) {
+    await call('unassign_modules', { studentIds: [sid], moduleIds: [mid] });
+  },
+  /** Student home: open an assigned module. */
+  async 'open-assigned'({ id }) {
+    const m = catalogModule(id);
+    if (!m) return toast({ title: 'Not available right now', sub: 'Ask a grown-up to check the catalog.', kind: 'err' });
+    if (m.type === 'external' && m.entry) return call('open_url', { url: m.entry });
+    toast({ title: m.title, sub: 'Opening modules inside Brainbox is coming in the next update.' });
   },
   async 'change-password'() {
     const done = await formModal({
@@ -1111,6 +1204,10 @@ listen('sources://add-request', () => {
 
 listen('session://changed', () => loadSession());
 listen('profiles://changed', () => loadSession());
+listen('assignments://changed', async () => {
+  S.assignments = await invoke('get_assignments');
+  scheduleRender();
+});
 
 listen('launcher://update', ({ payload: u }) => {
   const prev = S.launcherUpdate;

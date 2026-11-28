@@ -2,9 +2,10 @@
 // catalog), a module's detail page, and search. Pure render functions.
 
 import { icon } from './icons.js';
-import { S, sources, source, multi, modules, catalogModule } from './store.js';
+import { S, sources, source, multi, modules, catalogModule, assignedTo } from './store.js';
 import { esc, ago } from './util.js';
 import { art, sourceIcon } from './views.js';
+import { avatar } from './people.js';
 
 export const TYPES = {
   article: { label: 'Article', plural: 'Articles', icon: 'book' },
@@ -22,6 +23,12 @@ const artOf = (m) => ({ ...m, name: m.title });
 export function typeChip(m, cls = '') {
   const t = TYPES[m.type] || { label: m.type, icon: 'info' };
   return `<span class="chip type-chip t-${esc(m.type)} ${cls}">${icon(t.icon)}${esc(t.label)}</span>`;
+}
+
+/** A type's icon in a tinted square (lists). */
+export function typeIcon(m) {
+  const t = TYPES[m.type] || { icon: 'info' };
+  return `<span class="type-ic t-${esc(m.type)}">${icon(t.icon)}</span>`;
 }
 
 /** "Math · 8-10 · 5 min" */
@@ -48,8 +55,23 @@ export function moduleCard(m) {
     </div>
     <div class="body">
       <div class="name">${esc(m.title)}</div>
-      <div class="meta"><span class="dev">${metaLine(m) || esc(source(m.sourceId)?.name || '')}</span></div>
+      <div class="meta"><span class="dev">${metaLine(m) || esc(source(m.sourceId)?.name || '')}</span>${assignedBadge(m)}</div>
     </div>
+  </div>`;
+}
+
+function assignedBadge(m) {
+  const n = assignedTo(m.id).length;
+  return n ? `<span class="pill assigned" title="Assigned to ${n} student${n === 1 ? '' : 's'}">${icon('users')}${n}</span>` : '';
+}
+
+/** Module page sidebar: who has this module. */
+function assignedCard(m) {
+  const students = (S.profiles?.students || []).filter((s) => assignedTo(m.id).includes(s.id));
+  return `<div class="side-card assigned-card"><div class="k">Assigned to</div>
+    ${students.length
+      ? students.map((s) => `<a class="who-row" href="#/student/${encodeURIComponent(s.id)}">${avatar(s, 'sm')}<span>${esc(s.alias)}</span></a>`).join('')
+      : '<p class="muted">No one yet.</p>'}
   </div>`;
 }
 
@@ -128,7 +150,7 @@ export function modulesPage() {
   if (!sources().some((s) => s.enabled)) return noCatalogs();
   if (!sources().some((s) => s.enabled && s.loaded)) return S.catalogLoading ? loading() : unreachable();
   const all = modules();
-  const head = `<div class="page-head"><div><h1>Modules</h1><p class="sub">Everything in your catalogs. Assigning modules to students is coming next.</p></div>
+  const head = `<div class="page-head"><div><h1>Modules</h1><p class="sub">Everything in your catalogs. Open a module to assign it.</p></div>
     ${S.config?.allowAddingCatalogs ? `<button class="btn ghost" data-action="add-catalog">${icon('plus')} Add catalog</button>` : ''}</div>`;
   if (!all.length) {
     return `${offlineBanner()}<div class="page">${head}${emptyState('book', 'No modules yet', `${multi() ? 'Your catalogs are' : 'The catalog is'} empty. New modules show up here when the publisher adds them.`)}</div>`;
@@ -152,9 +174,10 @@ export function modulePage(id) {
   }
   const src = source(m.sourceId);
   const kv = (k, v) => (v ? `<div class="kv"><span class="k">${k}</span><span class="v">${v}</span></div>` : '');
-  const open = m.type === 'external'
-    ? `<button class="btn primary lg" data-action="open-url" data-url="${esc(m.entry || '')}"${m.entry ? '' : ' disabled'}>${icon('external')} Open link</button>`
-    : `<button class="btn primary lg" disabled title="The module player is coming in a later update">${icon('play')} Preview</button>`;
+  const preview = m.type === 'external'
+    ? `<button class="btn ghost lg" data-action="open-url" data-url="${esc(m.entry || '')}"${m.entry ? '' : ' disabled'}>${icon('external')} Open link</button>`
+    : `<button class="btn ghost lg" disabled title="The module player is coming in a later update">${icon('play')} Preview</button>`;
+  const open = `<button class="btn primary lg" data-action="assign-module" data-id="${esc(m.id)}">${icon('users')} Assign</button>${preview}`;
   return `<div class="game-hero">${art(artOf(m), { fs: '140px' })}<button class="btn subtle back" data-action="back">${icon('back')} Back</button></div>
     <div class="game-top">
       <div class="game-title">
@@ -177,6 +200,7 @@ export function modulePage(id) {
         ${m.tags?.length ? `<div class="block"><h2>Tags</h2><div class="tags">${m.tags.map((t) => `<span class="chip">${esc(t)}</span>`).join('')}</div></div>` : ''}
       </div>
       <aside>
+        ${assignedCard(m)}
         <div class="side-card">
           ${kv('Type', esc(TYPES[m.type]?.label || m.type))}
           ${kv('Subject', esc(m.subject || ''))}

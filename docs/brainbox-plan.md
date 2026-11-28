@@ -10,8 +10,8 @@ patterns. Update it as slices land.
 |---|-------|--------|
 | 1 | Rename to Brainbox; local profile store; first-run onboarding; chooser; student home stub; admin Family page | **done** |
 | 2 | Catalog model → learning modules (`modules[]`); module manifest; admin Modules browser + module page; demo catalogs rewritten | **done** |
-| 3 | Assignments (admin assigns modules to students) + student dashboard listing assigned modules | next |
-| 4 | Module runtime: article (markdown/HTML), video, quiz, sandboxed HTML, external; record progress | |
+| 3 | Assignments (admin assigns modules to students) + student dashboard listing assigned modules | **done** |
+| 4 | Module runtime: article (markdown/HTML), video, quiz, sandboxed HTML, external; record progress | next |
 | 5 | Admin progress dashboard (all / per student, expandable detail, empty states) | |
 | 6 | Remove game-only code: installer, runner process mode, kept versions, downloads page, "Your games" sidebar | |
 | 7 | Backup export/restore of the local store; optional anonymous progress events to a configured endpoint | |
@@ -22,14 +22,20 @@ patterns. Update it as slices land.
 | File | Owner | Contents |
 |------|-------|----------|
 | `profiles.json` | `profiles.rs` | admin password hash, students, profile settings |
-| `assignments.json` | slice 3 | `{ studentId: [{ catalogUrl, moduleId, assignedAt }] }` |
+| `assignments.json` | `assignments.rs` | `{ students: { studentId: [{ id, sourceId, moduleId, catalogUrl, assignedAt, title, type, subject }] } }` |
 | `progress/<studentId>.json` | slice 4 | per-module attempts, completion, score, timestamps |
 | `sources.json`, `cache/` | unchanged from Toybox | followed catalogs + offline copies |
 | `library.json`, `games/`, `downloads/` | Toybox legacy | removed in slice 6 |
 
 `reset_local_data` (forgot-password recovery) must delete every
-profile-scoped file above, not just `profiles.json`. Extend it when
-assignments/progress land.
+profile-scoped file above. It removes `assignments.json` then
+`profiles.json`; add progress files there when they land.
+
+Assignments keep a snapshot (title, type, subject) refreshed on every
+catalog change, so a student's list stays readable while a catalog is
+offline, off or removed. Re-adding a removed catalog reuses its source id,
+which reconnects its assignments. Removing a student drops their
+assignments.
 
 ### profiles.json (v1)
 

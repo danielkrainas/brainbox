@@ -735,3 +735,54 @@ body[data-mode="screen"] .nav-arrows { display: none; }
 .entry-card { margin-top: 14px; padding: 14px 18px; }
 .entry-card .k { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--text-faint); margin-bottom: 6px; }
 .entry-card code { display: block; font-size: 12px; word-break: break-all; color: var(--text-dim); }
+
+/* ==========================================================================
+   Assignments
+   ========================================================================== */
+
+.avatar.sm { width: 28px; height: 28px; font-size: 11px; }
+.modal.wide { width: min(560px, 92vw); }
+
+/* Checklist dialog */
+.check-list { margin-top: 16px; max-height: min(52vh, 460px); overflow-y: auto; margin-inline: -8px; padding: 0 8px; }
+.check-group { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--text-faint); padding: 14px 4px 6px; }
+.check-group:first-child { padding-top: 0; }
+.check-row { display: flex; align-items: center; gap: 12px; padding: 9px 10px; border-radius: var(--radius-sm); cursor: pointer; transition: background .12s; }
+.check-row:hover { background: var(--surface-3); }
+.check-row input { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--accent); cursor: pointer; }
+.check-row .grow { min-width: 0; display: flex; flex-direction: column; }
+.check-row .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.check-row .s { font-size: 12.5px; color: var(--text-faint); }
+.check-empty { margin-top: 16px; }
+
+/* Type icon squares (lists) */
+.type-ic { width: 36px; height: 36px; flex: none; border-radius: 9px; display: grid; place-items: center; background: hsl(var(--tc, 220 10% 60%) / .15); color: hsl(var(--tc, 220 10% 60%)); }
+.type-ic .ic { width: 18px; height: 18px; }
+.type-ic.t-article { --tc: 200 70% 62%; }
+.type-ic.t-video { --tc: 350 70% 66%; }
+.type-ic.t-quiz { --tc: 40 85% 60%; }
+.type-ic.t-html { --tc: 275 65% 70%; }
+.type-ic.t-external { --tc: 160 45% 58%; }
+
+/* Admin: cards, module page, family, student page */
+.pill.assigned { color: var(--text-dim); font-weight: 600; gap: 4px; }
+.pill.assigned .ic { width: 14px; height: 14px; }
+.assigned-card { margin-bottom: 14px; padding: 14px 18px; }
+.assigned-card .k { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--text-faint); margin-bottom: 8px; }
+.assigned-card .muted { color: var(--text-faint); font-size: 13px; }
+.who-row { display: flex; align-items: center; gap: 10px; padding: 5px 0; font-weight: 600; }
+.who-row:hover span { color: var(--accent-hover); }
+.stu-link { flex: 1; min-width: 0; display: flex; align-items: center; gap: 20px; }
+.stu-link:hover .t { color: var(--accent-hover); }
+.asg-row .l .t a:hover { color: var(--accent-hover); }
+.asg-row.off .type-ic, .asg-row.off .l .t { opacity: .55; }
+.warn-text { color: var(--warn); }
+.page-head .stu-who h1 { font-size: 30px; }
+.page-head .kicker a:hover { color: var(--text); }
+
+/* Student home cards */
+.stu-card { text-align: left; width: 100%; color: inherit; }
+.stu-card.unavailable .art { filter: grayscale(.9) brightness(.6); }
+.stu-card .new-badge { position: absolute; z-index: 4; top: 10px; right: 10px; padding: 3px 10px; border-radius: 99px; background: var(--accent); color: var(--accent-text);
+  font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+.pill.assigned::before { display: none; }

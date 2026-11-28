@@ -236,8 +236,22 @@ pub async fn refresh(app: &AppHandle, only: Option<&str>) {
 /// notify the UI.
 pub fn changed(app: &AppHandle) {
     snapshot_library(app);
+    snapshot_assignments(app);
     crate::installer::run_auto_updates(app);
     let _ = app.emit("catalog://changed", ());
+}
+
+/// Keep assignment snapshots (title, type, subject) in step with catalogs.
+fn snapshot_assignments(app: &AppHandle) {
+    let st = state(app);
+    let modules = st.all_modules();
+    let stale = st.assignments.lock().unwrap().clone().refresh_snapshots(&modules);
+    if stale {
+        let _ = st.update_assignments(app, |a| {
+            a.refresh_snapshots(&modules);
+            Ok(())
+        });
+    }
 }
 
 /// Local catalog images arrive inlined as data: URLs. Keep small icons and

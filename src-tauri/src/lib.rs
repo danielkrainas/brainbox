@@ -1,3 +1,4 @@
+mod assignments;
 mod catalog;
 mod catalogs;
 mod config;
@@ -23,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, RunEvent};
 use tauri_plugin_opener::OpenerExt;
 
+use assignments::{Assignment, Assignments};
 use catalogs::{AddRequest, CatalogView, Preview};
 use error::{Error, Result};
 use installer::Progress;
@@ -436,7 +438,63 @@ async fn set_student_pin(app: AppHandle, id: String, pin: Option<String>) -> Res
 fn remove_student(app: AppHandle, id: String) -> Result<()> {
     let st = state(&app);
     st.require_admin(&app)?;
-    st.update_profiles(&app, |p| p.remove_student(&id))
+    st.update_profiles(&app, |p| p.remove_student(&id))?;
+    st.update_assignments(&app, |a| {
+        a.remove_student(&id);
+        Ok(())
+    })
+}
+
+// ---------------------------------------------------------------- assignments
+
+/// Assignments the signed-in user may see: everyone's for an admin, their
+/// own for a student, none otherwise. Doesn't count as admin activity.
+#[tauri::command]
+fn get_assignments(app: AppHandle) -> std::collections::BTreeMap<String, Vec<Assignment>> {
+    let st = state(&app);
+    let timeout = lock_timeout(&st);
+    let mut session = st.session.lock().unwrap();
+    session.expire_if_idle(timeout);
+    let all = st.assignments.lock().unwrap();
+    match &*session {
+        Session::Admin { .. } => all.students.clone(),
+        Session::Student { id } => [(id.clone(), all.for_student(id).to_vec())].into_iter().collect(),
+        Session::None => Default::default(),
+    }
+}
+
+/// Assign every module in `module_ids` to every student in `student_ids`.
+/// Returns how many assignments were new.
+#[tauri::command]
+fn assign_modules(app: AppHandle, student_ids: Vec<String>, module_ids: Vec<String>) -> Result<usize> {
+    let st = state(&app);
+    st.require_admin(&app)?;
+    {
+        let profiles = st.profiles.lock().unwrap();
+        if let Some(bad) = student_ids.iter().find(|id| profiles.student(id).is_none()) {
+            return Err(Error::msg(format!("No student with id {bad}.")));
+        }
+    }
+    let items = module_ids
+        .iter()
+        .map(|key| {
+            let (sid, m, url) = st.find_module(key).ok_or_else(|| Error::msg("That module isn't in your catalogs any more. Refresh and try again."))?;
+            Ok(Assignment::new(&sid, &m, &url))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    st.update_assignments(&app, |a| Ok(student_ids.iter().map(|s| a.assign(s, items.clone())).sum()))
+}
+
+#[tauri::command]
+fn unassign_modules(app: AppHandle, student_ids: Vec<String>, module_ids: Vec<String>) -> Result<()> {
+    let st = state(&app);
+    st.require_admin(&app)?;
+    st.update_assignments(&app, |a| {
+        for s in &student_ids {
+            a.unassign(s, &module_ids);
+        }
+        Ok(())
+    })
 }
 
 #[tauri::command]
@@ -458,8 +516,16 @@ fn set_admin_lock_minutes(app: AppHandle, minutes: u32) -> Result<()> {
     st.update_profiles(&app, |p| p.set_lock_minutes(minutes))
 }
 
-/// Recovery for a lost admin password: erase every profile (and, once they
-/// exist, assignments and progress) so Brainbox can be set up again.
+fn remove_if_exists(path: &std::path::Path) -> Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+
+/// Recovery for a lost admin password: erase every profile, all
+/// assignments (and, once they
+/// exist, progress) so Brainbox can be set up again.
 /// Catalogs and the module cache are kept. Deliberately needs no password;
 /// `confirm` must be "RESET" so it can't happen by accident.
 #[tauri::command]
@@ -470,16 +536,18 @@ fn reset_local_data(app: AppHandle, confirm: String) -> Result<()> {
     let st = state(&app);
     {
         let mut profiles = st.profiles.lock().unwrap();
-        match std::fs::remove_file(&st.paths.profiles_file) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.into()),
-        }
+        let mut assignments = st.assignments.lock().unwrap();
+        // Profile-scoped data first, the profiles themselves last: if this
+        // fails partway, the admin password still works.
+        remove_if_exists(&st.paths.assignments_file)?;
+        *assignments = Assignments::default();
+        remove_if_exists(&st.paths.profiles_file)?;
         *profiles = ProfileStore::default();
     }
     *st.attempts.lock().unwrap() = Default::default();
     log::warn!("local profiles were reset");
     let _ = app.emit("profiles://changed", ());
+    let _ = app.emit("assignments://changed", ());
     set_session(&app, Session::None);
     Ok(())
 }
@@ -669,6 +737,7 @@ fn init_state(app: &AppHandle) -> Result<AppState> {
         library_file: data.join("library.json"),
         sources_file: data.join("sources.json"),
         profiles_file: data.join(profiles::FILE_NAME),
+        assignments_file: data.join(assignments::FILE_NAME),
         data,
     };
     for d in [&paths.data, &paths.games, &paths.downloads, &paths.cache] {
@@ -714,6 +783,7 @@ fn init_state(app: &AppHandle) -> Result<AppState> {
     sync_config_source(&paths, &mut sources, &config);
     let mut library = Library::load(&paths.library_file);
     let profiles = ProfileStore::load(&paths.profiles_file);
+    let assignments = Assignments::load(&paths.assignments_file);
     migrate_single_catalog(&paths, &mut sources, &mut library);
 
     Ok(AppState {
@@ -733,6 +803,7 @@ fn init_state(app: &AppHandle) -> Result<AppState> {
         profiles: Mutex::new(profiles),
         session: Mutex::new(Session::None),
         attempts: Mutex::new(Default::default()),
+        assignments: Mutex::new(assignments),
     })
 }
 
@@ -881,6 +952,9 @@ pub fn run() {
             change_admin_password,
             set_admin_lock_minutes,
             reset_local_data,
+            get_assignments,
+            assign_modules,
+            unassign_modules,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Brainbox")

@@ -26,11 +26,30 @@ export const S = {
   // { setupComplete, students[{ id, alias, firstName, hasPin }], adminLockMinutes }
   profiles: null,
   session: { kind: 'none' }, // { kind: 'none' | 'student' | 'admin', id? }
+  // studentId -> [{ id, sourceId, moduleId, catalogUrl, assignedAt, title, type, subject }]
+  // (all students for an admin, only their own for a student)
+  assignments: {},
   // First-run onboarding form (kept here so re-renders don't lose input).
   onboard: { step: 0, password: '', confirm: '', students: [{ alias: '', firstName: '' }], error: '', busy: false },
 };
 
 export const isAdmin = () => S.session.kind === 'admin';
+
+/** A student's assignments, newest first. */
+export const assignmentsOf = (studentId) => [...(S.assignments[studentId] || [])].sort((a, b) => b.assignedAt - a.assignedAt);
+/** Ids of the students a module is assigned to. */
+export const assignedTo = (moduleId) => Object.keys(S.assignments).filter((sid) => S.assignments[sid].some((a) => a.id === moduleId));
+
+/** Why an assigned module isn't in the loaded catalogs, or null if it is. */
+export function unavailableReason(a) {
+  if (catalogModule(a.id)) return null;
+  const src = source(a.sourceId);
+  if (!S.catalog) return 'Catalogs are still loading';
+  if (!src) return 'Its catalog was removed';
+  if (!src.enabled) return 'Its catalog is turned off';
+  if (!src.loaded) return "Its catalog can't be reached";
+  return 'It was removed from its catalog';
+}
 
 export const ACTIVE_PHASES = new Set(['queued', 'downloading', 'verifying', 'extracting', 'finalizing']);
 
