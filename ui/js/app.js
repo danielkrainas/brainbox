@@ -4,6 +4,7 @@ import * as V from './views.js';
 import * as P from './people.js';
 import * as M from './modules.js';
 import * as PL from './player.js';
+import * as D from './dashboard.js';
 import { applyTheme, accentVars, esc } from './util.js';
 
 const T = window.__TAURI__;
@@ -359,24 +360,26 @@ function lightbox(shots, index) {
 
 /** Admin pages. (Toybox's library, game and downloads pages are no longer
  *  reachable; their code goes with the game backend.) */
-const ADMIN_ROUTES = ['family', 'student', 'modules', 'module', 'news', 'settings'];
+const ADMIN_ROUTES = ['dashboard', 'family', 'student', 'modules', 'module', 'news', 'settings'];
 
 function parseRoute() {
   const parts = location.hash.replace(/^#\/?/, '').split('/');
-  const name = parts[0] || 'modules';
+  const name = parts[0] || 'dashboard';
   const id = parts[1] ? decodeURIComponent(parts[1]) : null;
-  return ADMIN_ROUTES.includes(name) ? { name, id } : { name: 'modules', id: null };
+  return ADMIN_ROUTES.includes(name) ? { name, id } : { name: 'dashboard', id: null };
 }
 
 function pageHtml() {
   const r = S.route;
   switch (r.name) {
+    case 'dashboard': return D.dashboardPage();
     case 'family': return P.familyPage();
     case 'student': return P.studentPage(r.id);
     case 'module': return M.modulePage(r.id);
+    case 'modules': return M.modulesPage();
     case 'news': return V.newsPage();
     case 'settings': return V.settingsPage();
-    default: return M.modulesPage();
+    default: return D.dashboardPage();
   }
 }
 
@@ -655,7 +658,7 @@ function adminSignIn() {
     },
     submit: async ({ password }) => {
       const v = await invoke('sign_in_admin', { password });
-      if (!ADMIN_ROUTES.includes(location.hash.replace(/^#\/?/, '').split('/')[0])) location.hash = '#/family';
+      if (!ADMIN_ROUTES.includes(location.hash.replace(/^#\/?/, '').split('/')[0])) location.hash = '#/dashboard';
       return v;
     },
   });
@@ -1019,6 +1022,15 @@ const actions = {
   },
   'refresh-news'() {
     loadNews();
+  },
+  'dash-filter'({ id }) {
+    S.dashStudent = id;
+    render();
+  },
+  'dash-toggle'({ id }) {
+    if (S.dashOpen.has(id)) S.dashOpen.delete(id);
+    else S.dashOpen.add(id);
+    render();
   },
   'mod-type'({ t }) {
     S.modType = t;

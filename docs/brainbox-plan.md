@@ -12,8 +12,8 @@ patterns. Update it as slices land.
 | 2 | Catalog model → learning modules (`modules[]`); module manifest; admin Modules browser + module page; demo catalogs rewritten | **done** |
 | 3 | Assignments (admin assigns modules to students) + student dashboard listing assigned modules | **done** |
 | 4 | Module runtime: article (markdown/HTML), video, quiz, sandboxed HTML, external; record progress | **done** |
-| 5 | Admin progress dashboard (all / per student, expandable detail, empty states) | next |
-| 6 | Remove game-only code: installer, runner process mode, kept versions, downloads page, "Your games" sidebar | |
+| 5 | Admin progress dashboard (all / per student, expandable detail, empty states) | **done** |
+| 6 | Remove game-only code: installer, runner process mode, kept versions, downloads page, "Your games" sidebar | next |
 | 7 | Backup export/restore of the local store; optional anonymous progress events to a configured endpoint | |
 | — | Docs pass: README, DESIGN.md, tools/*.py, release workflow artefact names | |
 

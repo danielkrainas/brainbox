@@ -340,6 +340,7 @@ export function sidebar() {
   const nav = (name, ic, label, active = r.name === name) =>
     `<a class="nav-item${active ? ' active' : ''}" href="#/${name}">${icon(ic)}<span>${label}</span></a>`;
   return `<nav class="nav">
+      ${nav('dashboard', 'chart', 'Dashboard')}
       ${nav('family', 'users', 'Family')}
       ${nav('modules', 'book', 'Modules', r.name === 'modules' || r.name === 'module')}
       ${S.config?.rssUrl ? nav('news', 'news', 'News') : ''}

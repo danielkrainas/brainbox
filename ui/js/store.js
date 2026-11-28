@@ -33,6 +33,8 @@ export const S = {
   player: null,
   // studentId -> moduleId -> { status: 'inProgress'|'completed', progress, bestScore, lastScore, attempts, timeSpentSecs, lastOpenedAt, completedAt, ... }
   progress: {},
+  dashStudent: 'all', // Dashboard filter: 'all' or a student id
+  dashOpen: new Set(), // expanded student cards
   // First-run onboarding form (kept here so re-renders don't lose input).
   onboard: { step: 0, password: '', confirm: '', students: [{ alias: '', firstName: '' }], error: '', busy: false },
 };
