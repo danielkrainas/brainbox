@@ -1,0 +1,9 @@
+{
+  "name": "Brainbox Demo",
+  "tagline": "Development config (debug builds only)",
+  "logo": "../src-tauri/icons/icon.svg",
+  "catalogUrl": "demo/catalog.json",
+  "allowAddingCatalogs": true,
+  "rssUrl": "demo/news.xml",
+  "theme": { "primary": "#14161b", "accent": "#3fb68b" }
+}

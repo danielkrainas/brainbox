@@ -1,0 +1,12 @@
+{
+  "name": "Brainbox",
+  "tagline": "Learning at home, at your own pace",
+  "logo": "",
+  "catalogUrl": "",
+  "rssUrl": "",
+  "updateUrl": "",
+  "theme": {
+    "primary": "#14161b",
+    "accent": "#3fb68b"
+  }
+}

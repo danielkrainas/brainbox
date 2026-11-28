@@ -1,0 +1,16 @@
+{
+  "name": "brainbox",
+  "private": true,
+  "version": "0.1.0",
+  "description": "A local-first desktop learning shell for families",
+  "license": "MIT",
+  "scripts": {
+    "demo": "python3 examples/make-demo.py",
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}
