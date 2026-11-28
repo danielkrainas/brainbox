@@ -29,6 +29,8 @@ export const S = {
   // studentId -> [{ id, sourceId, moduleId, catalogUrl, assignedAt, title, type, subject }]
   // (all students for an admin, only their own for a student)
   assignments: {},
+  // The module player: { id, preview, content? } (content: load_module's result)
+  player: null,
   // First-run onboarding form (kept here so re-renders don't lose input).
   onboard: { step: 0, password: '', confirm: '', students: [{ alias: '', firstName: '' }], error: '', busy: false },
 };

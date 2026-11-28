@@ -174,9 +174,7 @@ export function modulePage(id) {
   }
   const src = source(m.sourceId);
   const kv = (k, v) => (v ? `<div class="kv"><span class="k">${k}</span><span class="v">${v}</span></div>` : '');
-  const preview = m.type === 'external'
-    ? `<button class="btn ghost lg" data-action="open-url" data-url="${esc(m.entry || '')}"${m.entry ? '' : ' disabled'}>${icon('external')} Open link</button>`
-    : `<button class="btn ghost lg" disabled title="The module player is coming in a later update">${icon('play')} Preview</button>`;
+  const preview = `<button class="btn ghost lg" data-action="preview-module" data-id="${esc(m.id)}"${m.entryError ? ' disabled' : ''}>${icon('play')} Preview</button>`;
   const open = `<button class="btn primary lg" data-action="assign-module" data-id="${esc(m.id)}">${icon('users')} Assign</button>${preview}`;
   return `<div class="game-hero">${art(artOf(m), { fs: '140px' })}<button class="btn subtle back" data-action="back">${icon('back')} Back</button></div>
     <div class="game-top">

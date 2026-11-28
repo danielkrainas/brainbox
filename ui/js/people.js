@@ -6,6 +6,7 @@ import { S, assignmentsOf, catalogModule, source, unavailableReason, multi } fro
 import { esc, hashHue, initials, ago } from './util.js';
 import { art } from './views.js';
 import { TYPES, typeChip, typeIcon } from './modules.js';
+import { playerScreen } from './player.js';
 
 export const LOCK_CHOICES = [5, 10, 15, 30, 60];
 
@@ -19,6 +20,7 @@ export function avatar(s, cls = '') {
 export function screenMode() {
   if (!S.profiles) return 'loading';
   if (!S.profiles.setupComplete) return 'onboarding';
+  if (S.player) return 'player';
   if (S.session.kind === 'student' && currentStudent()) return 'student';
   if (S.session.kind === 'admin') return null;
   return 'chooser';
@@ -29,6 +31,7 @@ export const currentStudent = () => S.profiles?.students.find((s) => s.id === S.
 export function screen(mode) {
   switch (mode) {
     case 'onboarding': return onboarding();
+    case 'player': return playerScreen();
     case 'student': return studentHome();
     case 'chooser': return chooser();
     default: return `<div class="scr-center"><span class="spinner"></span></div>`;

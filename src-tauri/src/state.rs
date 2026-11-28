@@ -152,6 +152,16 @@ impl AppState {
         Some((source_id.to_string(), m, url))
     }
 
+    /// A module by key, with the location its catalog was loaded from (what
+    /// its relative URLs resolve against).
+    pub fn module_and_base(&self, key: &str) -> Option<(Module, Location)> {
+        let (source_id, module_id) = split_key(key)?;
+        let cats = self.catalogs.read().unwrap();
+        let cs = cats.get(source_id)?;
+        let m = cs.catalog.as_ref()?.modules.iter().find(|m| m.id == module_id)?.clone();
+        Some((m, cs.location.clone()))
+    }
+
     /// Every module of the loaded catalogs, by key.
     pub fn all_modules(&self) -> std::collections::HashMap<String, Module> {
         let cats = self.catalogs.read().unwrap();

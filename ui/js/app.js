@@ -3,6 +3,7 @@ import { S, isAdmin, assignedTo, assignmentsOf, modules as allModules, catalogMo
 import * as V from './views.js';
 import * as P from './people.js';
 import * as M from './modules.js';
+import * as PL from './player.js';
 import { applyTheme, accentVars, esc } from './util.js';
 
 const T = window.__TAURI__;
@@ -424,6 +425,7 @@ function renderScreen(mode) {
   screenEl.innerHTML = html;
   lastScreen = html;
   lastMode = mode;
+  if (mode === 'player') PL.mount(screenEl);
   if (!fresh) screenEl.querySelector('.enter')?.classList.remove('enter');
   const el = focusId && document.getElementById(focusId);
   if (el) {
@@ -526,6 +528,7 @@ async function loadSession() {
   S.session = v.session;
   S.assignments = await invoke('get_assignments');
   if (wasAdmin && !isAdmin()) closeOverlay?.();
+  if (S.player && (S.player.preview ? !isAdmin() : S.session.kind !== 'student')) S.player = null;
   if (!wasAdmin && isAdmin()) {
     lastInput = Date.now();
     takePendingLinks();
@@ -596,6 +599,21 @@ async function loadNews() {
 }
 
 // ---------------------------------------------------------------- actions
+
+// ---------------------------------------------------------------- module player
+
+async function openPlayer(id, preview) {
+  S.player = { id, preview };
+  render();
+  try {
+    const content = await invoke('load_module', { id });
+    if (S.player?.id === id) S.player = { ...S.player, content };
+  } catch (e) {
+    if (S.player?.id === id) S.player = null;
+    toast({ title: "Couldn't open this module", sub: String(e), kind: 'err', ms: 8000 });
+  }
+  render();
+}
 
 // ---------------------------------------------------------------- profiles & sign-in
 
@@ -817,10 +835,15 @@ const actions = {
   },
   /** Student home: open an assigned module. */
   async 'open-assigned'({ id }) {
-    const m = catalogModule(id);
-    if (!m) return toast({ title: 'Not available right now', sub: 'Ask a grown-up to check the catalog.', kind: 'err' });
-    if (m.type === 'external' && m.entry) return call('open_url', { url: m.entry });
-    toast({ title: m.title, sub: 'Opening modules inside Brainbox is coming in the next update.' });
+    if (!catalogModule(id)) return toast({ title: 'Not available right now', sub: 'Ask a grown-up to check the catalog.', kind: 'err' });
+    await openPlayer(id, false);
+  },
+  async 'preview-module'({ id }) {
+    await openPlayer(id, true);
+  },
+  'close-player'() {
+    S.player = null;
+    render();
   },
   async 'change-password'() {
     const done = await formModal({
@@ -1105,6 +1128,7 @@ document.addEventListener('error', (e) => {
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (closeOverlay) return closeOverlay();
+    if (S.player && document.fullscreenElement == null) { S.player = null; return render(); }
     if (S.menuOpen) { S.menuOpen = null; render(); }
   }
   if (isAdmin() && ((e.key === 'k' && (e.ctrlKey || e.metaKey)) || (e.key === '/' && document.activeElement.tagName !== 'INPUT'))) {

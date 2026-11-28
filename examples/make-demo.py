@@ -206,12 +206,14 @@ def make_video(path):
     if not shutil.which("ffmpeg"):
         return False
     path.parent.mkdir(parents=True, exist_ok=True)
-    # Ten coloured "beats" with a moving test pattern; no fonts needed.
+    # A moving test pattern with beeps; no fonts needed. H.264/AAC in MP4
+    # plays in every platform's webview (WebM/VP9 doesn't on macOS).
     cmd = [
         "ffmpeg", "-y", "-loglevel", "error",
         "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=24:duration=12",
         "-f", "lavfi", "-i", "sine=frequency=440:beep_factor=4:duration=12",
-        "-c:v", "libvpx-vp9", "-b:v", "300k", "-c:a", "libopus", "-shortest", str(path),
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-profile:v", "main", "-crf", "30",
+        "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", "-shortest", str(path),
     ]
     return subprocess.run(cmd).returncode == 0
 
@@ -280,10 +282,10 @@ STARTER_MODULES = [
         "_files": {"quizzes/fractions.json": json.dumps(FRACTIONS_QUIZ, indent=2) + "\n"}, "_art": (20, "pie"),
     },
     {
-        "id": "counting-video", "title": "Count along", "type": "video", "entry": "media/count-along.webm",
+        "id": "counting-video", "title": "Count along", "type": "video", "entry": "media/count-along.mp4",
         "description": "Count the beeps with us. (A generated test video.)",
         "subject": "Math", "ages": "4-6", "estimatedMinutes": 1,
-        "_video": "media/count-along.webm", "_art": (45, "count"),
+        "_video": "media/count-along.mp4", "_art": (45, "count"),
     },
     {
         "id": "shape-sorter", "title": "Shape sorter", "type": "html", "entry": "interactive/shapes/index.html",

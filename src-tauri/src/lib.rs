@@ -2,6 +2,7 @@ mod assignments;
 mod catalog;
 mod catalogs;
 mod config;
+mod content;
 mod error;
 mod installer;
 mod library;
@@ -552,6 +553,65 @@ fn reset_local_data(app: AppHandle, confirm: String) -> Result<()> {
     Ok(())
 }
 
+// ---------------------------------------------------------------- module player
+
+/// Everything the player needs to show a module.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ModuleContent {
+    module: module::ModuleView,
+    /// Where the module's files are served (`bbmod://…/`).
+    base: String,
+    /// What to load: the entry under `base`, or the web address of a remote
+    /// video or an external module.
+    src: String,
+    /// Articles: sanitised HTML.
+    html: Option<String>,
+}
+
+/// Load a module for the player: an admin previewing anything, or a
+/// student opening one of their assignments.
+#[tauri::command]
+async fn load_module(app: AppHandle, id: String) -> Result<ModuleContent> {
+    {
+        let st = state(&app);
+        let student = match &*st.session.lock().unwrap() {
+            Session::Student { id } => Some(id.clone()),
+            _ => None,
+        };
+        match student {
+            Some(sid) => {
+                if !st.assignments.lock().unwrap().for_student(&sid).iter().any(|a| a.id == id) {
+                    return Err(Error::msg("This module isn't assigned to you."));
+                }
+            }
+            None => st.require_admin(&app)?,
+        }
+    }
+    let (m, base_loc, source_id) = {
+        let st = state(&app);
+        let (m, base) = st.module_and_base(&id).ok_or_else(|| Error::msg("This module isn't available right now. Its catalog may be offline or turned off."))?;
+        (m, base, library::split_key(&id).map(|(s, _)| s.to_string()).unwrap_or_default())
+    };
+    let view = module::ModuleView::from_module(&m, Some(&base_loc), &source_id);
+    let entry = m.entry_location(Some(&base_loc))?;
+    let base = content::module_base(&source_id, &m.id);
+    let (_, name) = content::entry_parts(&entry)?;
+    let src = match (m.kind, &entry) {
+        (module::ModuleKind::External, _) | (module::ModuleKind::Video, location::Location::Remote(_)) => entry.display(),
+        _ => format!("{base}{name}"),
+    };
+    let html = if m.kind == module::ModuleKind::Article {
+        let bytes = content::fetch_cached(&state(&app), &entry)
+            .await
+            .map_err(|e| Error::msg(format!("Couldn't load this article: {e}")))?;
+        Some(content::prepare_article(&bytes, &name, &base)?)
+    } else {
+        None
+    };
+    Ok(ModuleContent { module: view, base, src, html })
+}
+
 // ---------------------------------------------------------------- launcher self-update
 
 fn spawn_launcher_check(app: &AppHandle) {
@@ -853,6 +913,7 @@ pub fn run() {
         .plugin(support::log_plugin())
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
+        .register_asynchronous_uri_scheme_protocol(content::SCHEME, |ctx, req, responder| content::handle(ctx.app_handle(), req, responder))
         .on_window_event(|window, event| {
             // Closing the launcher also closes any open browser-game windows.
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
@@ -955,6 +1016,7 @@ pub fn run() {
             get_assignments,
             assign_modules,
             unassign_modules,
+            load_module,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Brainbox")
