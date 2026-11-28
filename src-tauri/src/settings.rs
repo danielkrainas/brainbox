@@ -15,6 +15,9 @@ pub struct Settings {
     /// Download Brainbox updates in the background (installed on restart).
     #[serde(default = "yes")]
     pub auto_update_launcher: bool,
+    /// Where to send anonymous progress events (off when `None`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync_endpoint: Option<String>,
 }
 
 fn yes() -> bool {
@@ -23,7 +26,7 @@ fn yes() -> bool {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { auto_update_launcher: true }
+        Settings { auto_update_launcher: true, sync_endpoint: None }
     }
 }
 

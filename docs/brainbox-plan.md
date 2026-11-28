@@ -14,8 +14,8 @@ patterns. Update it as slices land.
 | 4 | Module runtime: article (markdown/HTML), video, quiz, sandboxed HTML, external; record progress | **done** |
 | 5 | Admin progress dashboard (all / per student, expandable detail, empty states) | **done** |
 | 6 | Remove game-only code: installer, runner, library, game UI, `tools/publish.py` | **done** |
-| 7 | Backup export/restore of the local store; optional anonymous progress events to a configured endpoint | next |
-| — | Docs pass: README, DESIGN.md, tools/*.py, release workflow artefact names | |
+| 7 | Backup export/restore of the local store; optional anonymous progress events to a configured endpoint | **done** |
+| — | Docs pass: README, DESIGN.md, tools/*.py, release workflow artefact names | next |
 
 ## Local data (app data dir, `dev.brainbox.app`)
 
@@ -25,7 +25,7 @@ patterns. Update it as slices land.
 | `assignments.json` | `assignments.rs` | `{ students: { studentId: [{ id, sourceId, moduleId, catalogUrl, assignedAt, title, type, subject }] } }` |
 | `progress/<studentId>.json` | `progress.rs` | `{ modules: { key: { status, progress, attempts, lastScore, bestScore, timeSpentSecs, … } }, events: [{ id, at, kind, moduleId, catalogUrl, score, completion }] }` |
 | `sources.json`, `cache/` | unchanged from Toybox | followed catalogs + offline copies |
-| `settings.json` | `settings.rs` | app-wide settings (auto-download updates) |
+| `settings.json` | `settings.rs` | app-wide settings (auto-download updates, progress-sharing endpoint) |
 
 `reset_local_data` (forgot-password recovery) must delete every
 profile-scoped file above. It removes `progress/`, then
@@ -127,6 +127,33 @@ HTML modules report to the shell with
 - **Progress:** the player reports `opened`, `progress`, `finished` (with
   score), `markDone` and `time`; `progress.rs` applies the module's
   completion rule. Admin previews are never recorded.
+
+## Backup & restore (slice 7)
+
+`backup.rs`: one JSON file (`brainbox-backup-YYYY-MM-DD.json`, written to
+Downloads) holding profiles (with password/PIN hashes), assignments,
+progress, the catalog list and settings. It contains students' names, so
+the UI says to keep it private. Restoring is a recovery path like the reset
+(no password, typed RESTORE); it re-adds catalogs by URL and rewrites
+assignment/progress keys to this computer's source ids, writes profiles
+last, and signs everyone out.
+
+## Progress sharing (slice 7)
+
+`sync.rs`, off until an admin sets an endpoint (https, or http to
+localhost). Events from the progress log are POSTed in batches of 200 after
+progress changes, every 5 minutes, and on "Send now":
+
+```json
+{ "schema": "brainbox.progress/1", "sentAt": 1795850000, "events": [
+  { "id": "uuid", "at": 1795849000, "kind": "opened|attempt|completed",
+    "profileId": "student uuid", "moduleId": "fractions-check",
+    "catalogUrl": "https://…/catalog.json", "score": 0.75, "completion": 1.0 } ] }
+```
+
+Nothing else is sent. Catalogs on local disk are sent as `local:<hash>` so a
+path (which can contain the user's name) never leaves the machine. Events
+are marked sent only after a 2xx; `id` lets the receiver de-duplicate.
 
 ## Divergences from Toybox
 

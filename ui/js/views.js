@@ -193,6 +193,8 @@ export function settingsPage() {
         `<button class="btn sm ghost" data-action="open-path" data-which="data">${icon('folder')} Open</button>`)}
     </section>
 
+    ${syncGroup(row)}
+
     <section class="set-group"><h2>Backup</h2>
       ${row('Export a backup', 'Saves profiles, the admin password, assignments, progress and your catalog list to a file in Downloads. Keep it private: it has your students\' names and progress.',
         `<button class="btn sm ghost" data-action="export-backup">${icon('download')} Export</button>`)}
@@ -219,6 +221,27 @@ export function settingsPage() {
       ${row('Built on Toybox', 'Brainbox grew out of Toybox, an open-source launcher for sharing early game builds.')}
     </section>
   </div>`;
+}
+
+/** Settings → Progress sharing (anonymous events to a parent platform). */
+function syncGroup(row) {
+  const s = S.sync;
+  const what = 'Each event has only: a random student ID (no names), the module, its catalog address, the score or completion, and the time.';
+  if (!s?.endpoint) {
+    return `<section class="set-group"><h2>Progress sharing</h2>
+      ${row('Share progress with a parent platform', `Off. When on, Brainbox sends anonymous progress events to an address you choose. ${what}`,
+        `<button class="btn sm ghost" data-action="sync-setup">Turn on…</button>`)}
+    </section>`;
+  }
+  const last = s.lastSuccess ? `last sent ${esc(ago(s.lastSuccess).toLowerCase())}` : 'nothing sent yet';
+  const status = s.lastError
+    ? `<span style="color:var(--danger)">Couldn't send</span> — ${esc(s.lastError)}<br>${s.pending} waiting · ${last}`
+    : `<span style="color:var(--play)">${s.pending ? `${s.pending} waiting` : 'All sent'}</span> · ${last}`;
+  return `<section class="set-group"><h2>Progress sharing</h2>
+    ${row('Sharing progress', `On — sending to <code class="selectable">${esc(s.endpoint)}</code><br>${what}`,
+      `<div class="row-acts"><button class="btn sm ghost" data-action="sync-setup">Change</button><button class="btn sm ghost" data-action="sync-off">Turn off</button></div>`)}
+    ${row('Status', status, `<button class="btn sm ghost" data-action="sync-now"${s.pending ? '' : ' disabled'}>${icon('upload')} Send now</button>`)}
+  </section>`;
 }
 
 /** Settings → Catalogs: every source, with on/off, check, remove. */

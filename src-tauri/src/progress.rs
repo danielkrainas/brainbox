@@ -93,6 +93,9 @@ pub struct Event {
     pub score: Option<f32>,
     /// 0-1.
     pub completion: f32,
+    /// Delivered to the progress-sharing endpoint (see `sync`).
+    #[serde(default)]
+    pub sent: bool,
 }
 
 /// What the player saw happen.
@@ -225,6 +228,7 @@ impl StudentProgress {
                 catalog_url: s.catalog_url.to_string(),
                 score,
                 completion,
+                sent: false,
             });
         }
         if self.events.len() > MAX_EVENTS {

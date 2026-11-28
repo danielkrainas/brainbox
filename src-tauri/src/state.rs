@@ -78,6 +78,9 @@ pub struct AppState {
     pub assignments: Mutex<Assignments>,
     /// Progress of every student, by student id.
     pub progress: Mutex<std::collections::BTreeMap<String, StudentProgress>>,
+    /// Progress sharing: last outcome, and one sync at a time.
+    pub sync_status: Mutex<crate::sync::SyncStatus>,
+    pub sync_lock: tokio::sync::Mutex<()>,
 }
 
 impl AppState {

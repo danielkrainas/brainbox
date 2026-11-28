@@ -7,7 +7,8 @@ export const S = {
   catalog: null,
   catalogLoading: true,
   catalogError: null,
-  settings: null, // { autoUpdateLauncher }
+  settings: null, // { autoUpdateLauncher, syncEndpoint? }
+  sync: null, // progress sharing: { endpoint, pending, lastAttempt, lastSuccess, lastError }
   news: [],
   newsLoading: false,
   newsError: null,

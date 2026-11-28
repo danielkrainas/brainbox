@@ -18,6 +18,7 @@ mod settings;
 mod sources;
 mod state;
 mod support;
+mod sync;
 mod util;
 
 use std::collections::HashMap;
@@ -624,7 +625,9 @@ fn record(app: &AppHandle, id: &str, m: &module::Module, report: progress::Repor
     };
     let catalog_url = st.find_module(id).map(|(_, _, url)| url).unwrap_or_default();
     let subject = progress::Subject { key: id, module: m, catalog_url: &catalog_url };
-    st.record_progress(app, &student, &subject, report).map(Some)
+    let out = st.record_progress(app, &student, &subject, report)?;
+    sync::spawn(app);
+    Ok(Some(out))
 }
 
 /// The player reporting what happened (see `progress::Report`).
@@ -670,6 +673,46 @@ fn set_settings(app: AppHandle, settings: Settings) -> Result<()> {
         spawn_launcher_check(&app);
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------- progress sharing
+
+#[tauri::command]
+fn get_sync_status(app: AppHandle) -> Result<sync::SyncStatus> {
+    state(&app).require_admin(&app)?;
+    Ok(sync::status(&app))
+}
+
+/// Turn progress sharing on (an endpoint URL) or off (`None`).
+#[tauri::command]
+fn set_sync_endpoint(app: AppHandle, endpoint: Option<String>) -> Result<sync::SyncStatus> {
+    let st = state(&app);
+    st.require_admin(&app)?;
+    let endpoint = endpoint.filter(|e| !e.trim().is_empty()).map(|e| sync::validate_endpoint(&e)).transpose()?;
+    {
+        let mut settings = st.settings.lock().unwrap();
+        let mut next = settings.clone();
+        next.sync_endpoint = endpoint.clone();
+        next.save(&st.paths.settings_file)?;
+        *settings = next;
+    }
+    *st.sync_status.lock().unwrap() = Default::default();
+    log::info!("progress sharing {}", if endpoint.is_some() { "turned on" } else { "turned off" });
+    if endpoint.is_some() {
+        sync::spawn(&app);
+    }
+    Ok(sync::status(&app))
+}
+
+/// Send pending progress events now.
+#[tauri::command]
+async fn sync_now(app: AppHandle) -> Result<sync::SyncStatus> {
+    state(&app).require_admin(&app)?;
+    if state(&app).settings.lock().unwrap().sync_endpoint.is_none() {
+        return Err(Error::msg("Progress sharing is off."));
+    }
+    sync::run(&app).await?;
+    Ok(sync::status(&app))
 }
 
 // ---------------------------------------------------------------- launcher self-update
@@ -859,6 +902,8 @@ fn init_state(app: &AppHandle) -> Result<AppState> {
         attempts: Mutex::new(Default::default()),
         assignments: Mutex::new(assignments),
         progress: Mutex::new(progress),
+        sync_status: Mutex::new(Default::default()),
+        sync_lock: tokio::sync::Mutex::new(()),
     })
 }
 
@@ -949,7 +994,19 @@ pub fn run() {
                 handle.deep_link().on_open_url(move |ev| catalogs::handle_links(&h, &ev.urls()));
             }
 
-            // Periodically re-check every catalog (and the launcher itself) so
+            // Progress sharing: send anything pending now and every few
+            // minutes (it also runs after each progress change).
+            {
+                let h = handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    loop {
+                        let _ = sync::run(&h).await;
+                        tokio::time::sleep(sync::INTERVAL).await;
+                    }
+                });
+            }
+
+            // Periodically re-check every catalog (and Brainbox itself) so
             // updates arrive while open.
             tauri::async_runtime::spawn(async move {
                 loop {
@@ -998,6 +1055,9 @@ pub fn run() {
             export_backup,
             inspect_backup,
             restore_backup,
+            get_sync_status,
+            set_sync_endpoint,
+            sync_now,
             get_assignments,
             assign_modules,
             unassign_modules,

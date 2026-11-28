@@ -414,6 +414,7 @@ function scheduleRender() {
 
 function onRoute() {
   S.route = parseRoute();
+  if (S.route.name === 'settings' && isAdmin()) invoke('get_sync_status').then((s) => { S.sync = s; scheduleRender(); }).catch(() => {});
   S.menuOpen = null;
   render({ enter: true });
   if (S.route.name === 'news' && !S.news.length && !S.newsLoading) loadNews();
@@ -825,6 +826,33 @@ const actions = {
   async 'mark-done'() {
     await PL.report('markDone');
   },
+  async 'sync-setup'() {
+    const s = await formModal({
+      title: 'Share progress',
+      text: "Brainbox will send anonymous progress events to this address: a random student ID (no names), the module, its catalog address, the score or completion, and the time. Use the address your parent platform gives you.",
+      fields: [{ name: 'endpoint', label: 'Address', value: S.sync?.endpoint || '', placeholder: 'https://…', type: 'url' }],
+      ok: 'Save',
+      submit: ({ endpoint }) => {
+        if (!endpoint.trim()) throw 'Enter an address, or use Turn off.';
+        return invoke('set_sync_endpoint', { endpoint });
+      },
+    });
+    if (s) {
+      S.sync = s;
+      render();
+      toast({ title: 'Progress sharing is on', sub: s.pending ? `Sending ${s.pending} waiting events…` : 'New progress will be sent as it happens.', kind: 'ok' });
+    }
+  },
+  async 'sync-off'() {
+    if (!(await confirmModal({ title: 'Turn off progress sharing?', text: 'Brainbox will stop sending progress events. Progress stays on this computer.', ok: 'Turn off' }))) return;
+    S.sync = await call('set_sync_endpoint', { endpoint: null });
+    render();
+  },
+  async 'sync-now'() {
+    S.sync = await call('sync_now');
+    render();
+    if (!S.sync.lastError) toast({ title: 'Progress sent', kind: 'ok', ms: 2500 });
+  },
   async 'export-backup'() {
     const path = await call('export_backup');
     toast({ title: 'Backup saved', sub: `${path}\nIt contains your students' names and progress: keep it somewhere private.`, kind: 'ok', ms: 9000 });
@@ -1076,6 +1104,10 @@ listen('sources://add-request', () => {
 });
 
 listen('session://changed', () => loadSession());
+listen('sync://changed', ({ payload }) => {
+  S.sync = payload;
+  if (S.route.name === 'settings') scheduleRender();
+});
 listen('profiles://changed', () => loadSession());
 listen('progress://changed', async () => {
   S.progress = await invoke('get_progress');
