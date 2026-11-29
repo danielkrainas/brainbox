@@ -218,6 +218,53 @@ every stone and log back where it was!
 # ---------------------------------------------------------------- building
 
 
+def text_pdf(title, lines):
+    """A one-page A4 PDF of plain text lines (ASCII), for printables."""
+    def esc(t):
+        return t.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+    ops = ["BT", "/F1 22 Tf", "60 780 Td", f"({esc(title)}) Tj", "/F1 13 Tf", "0 -40 Td"]
+    for line in lines:
+        ops += [f"({esc(line)}) Tj", "0 -30 Td"]
+    ops.append("ET")
+    stream = "\n".join(ops)
+    objs = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    out, offsets = "%PDF-1.4\n", []
+    for i, o in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += f"{i} 0 obj\n{o}\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n" + "".join(f"{o:010d} 00000 n \n" for o in offsets)
+    out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
+    return out
+
+
+WORKSHEET = [
+    "Name: ______________________",
+    "",
+    "1. What is half of 8?            ______",
+    "2. What is half of 20?           ______",
+    "3. What is a quarter of 12?      ______",
+    "4. Draw a circle and shade one half of it.",
+    "5. Which is bigger: 1/2 or 1/4?  ______",
+]
+WORKSHEET_KEY = [
+    "1. 4",
+    "2. 10",
+    "3. 3",
+    "4. Any circle split into two equal parts with one part shaded.",
+    "   Give the mark if the parts look about equal.",
+    "5. 1/2",
+    "",
+    "5 marks in all. 3 or more to pass.",
+]
+
+
 def make_video(path):
     """A 12-second counting video (needs ffmpeg). Returns whether it worked."""
     if not shutil.which("ffmpeg"):
@@ -341,6 +388,18 @@ STARTER_MODULES = [
         "subject": "Math", "ages": "8-10", "estimatedMinutes": 5, "tags": ["fractions"], "featured": True,
         "completion": {"mode": "score", "pass": 0.75},
         "_files": {"quizzes/fractions.json": json.dumps(FRACTIONS_QUIZ, indent=2) + "\n"}, "_art": (20, "pie"),
+    },
+    {
+        "id": "fractions-worksheet", "_course": "fractions", "title": "Fractions worksheet", "type": "printable",
+        "entry": "printables/fractions-worksheet.pdf", "answerKey": "printables/fractions-worksheet-key.pdf", "points": 5,
+        "description": "Print it, fill it in with a pencil, and hand it to a grown-up to check.",
+        "subject": "Math", "ages": "8-10", "estimatedMinutes": 10, "tags": ["fractions", "worksheet"],
+        "completion": {"mode": "graded", "pass": 0.6},
+        "_files": {
+            "printables/fractions-worksheet.pdf": text_pdf("Fractions worksheet", WORKSHEET),
+            "printables/fractions-worksheet-key.pdf": text_pdf("Fractions worksheet: answer key", WORKSHEET_KEY),
+        },
+        "_art": (25, "pie"),
     },
     {
         "id": "counting-video", "title": "Count along", "type": "video", "entry": "media/count-along.mp4",

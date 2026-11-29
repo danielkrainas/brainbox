@@ -204,7 +204,7 @@ Each module needs these fields:
 |---|---|
 | `id` | Letters, digits, `-`, `_` and `.`. Unique within the catalog. |
 | `title` | Shown on cards and in the player. |
-| `type` | `article`, `video`, `quiz`, `html` or `external`. |
+| `type` | `article`, `video`, `quiz`, `html`, `external` or `printable`. |
 | `entry` | The content file or URL. Relative to the catalog, or with a `package`, a path inside the zip. |
 
 The rest are optional:
@@ -261,6 +261,7 @@ with lots of assets, and modules that should work offline:
 | `score` | the score reaches `pass` (0–1). Without `pass`, finishing counts. | quiz, html | quiz |
 | `reported` | the HTML module says it's complete | html | html |
 | `manual` | the student presses **I'm done** | any | external |
+| `graded` | an admin grades it. With `pass`, the grade must reach it. | printable | printable |
 
 Brainbox applies the rule in the backend. Every attempt is kept, along with the
 latest and best score and the time spent.
@@ -296,6 +297,33 @@ latest and best score and the time spent.
   `examples/demo/interactive/` has a working example.
 - **`external`:** an `http(s)` page opened in the system browser. Brainbox can't
   see what happens there, so it's completed manually.
+- **`printable`:** a worksheet the student prints and does on paper. `entry` is
+  a PDF or image (`pdf`, `png`, `jpg`, `jpeg`, `gif`, `webp`).
+
+  ```json
+  { "id": "fractions-worksheet", "type": "printable", "entry": "printables/fractions-worksheet.pdf",
+    "answerKey": "printables/fractions-worksheet-key.pdf", "points": 5,
+    "completion": { "mode": "graded", "pass": 0.6 } }
+  ```
+
+  - **`answerKey`** (optional): the grading guide or answer sheet, in the same
+    file types. Only an admin can open it. Brainbox never sends its location
+    to the student's screen, and won't serve it to modules.
+  - **`points`** (optional): what the sheet is out of. It pre-fills grading.
+  - **Printing:** **Print it** opens the file in the computer's own viewer, and
+    the student prints from there. A remote file is saved to the cache first.
+  - **Handing in:** the student presses **I've handed it in** when they give it
+    to a grown-up. It then shows as **Handed in** on their page, on the module
+    page and under **To grade** on the dashboard.
+  - **Grading:** the admin enters how many were right out of `points`, or leaves
+    both empty to just mark it done, and can add a note for the student. A grade
+    below `pass` gives it back to the student to try again, and they see the
+    score and note. The admin can grade a sheet that wasn't handed in through
+    Brainbox, and regrade a finished one.
+  - **What's shared:** grades are recorded as attempts, so progress sharing
+    sends the score. The note stays on this computer.
+  - **Without grading:** with `"completion": { "mode": "manual" }` the student
+    just marks it done.
 
 ### How content is served
 

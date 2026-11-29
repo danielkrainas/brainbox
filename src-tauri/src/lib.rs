@@ -671,6 +671,65 @@ async fn submit_quiz(app: AppHandle, id: String, responses: HashMap<String, serd
     Ok(result)
 }
 
+/// An admin grading a student's printable: `score` 0-1 (or none to accept
+/// it as done), with an optional note for the student.
+#[tauri::command]
+fn grade_module(app: AppHandle, student_id: String, id: String, score: Option<f32>, note: Option<String>) -> Result<progress::ModuleProgress> {
+    let st = state(&app);
+    st.require_admin(&app)?;
+    if st.profiles.lock().unwrap().student(&student_id).is_none() {
+        return Err(Error::msg("That student doesn't exist any more."));
+    }
+    let (m, _, _) = open_module(&app, &id)?;
+    let catalog_url = st.find_module(&id).map(|(_, _, url)| url).unwrap_or_default();
+    let subject = progress::Subject { key: &id, module: &m, catalog_url: &catalog_url };
+    let out = st.update_progress(&app, &student_id, |p| p.grade(&subject, score, note).cloned())?;
+    sync::spawn(&app);
+    Ok(out)
+}
+
+/// Open a printable (or, for an admin, its answer key) in the system's
+/// viewer to print. Remote files are copied into the cache first, so this
+/// works offline once opened.
+#[tauri::command]
+async fn open_printable(app: AppHandle, id: String, answer_key: bool) -> Result<()> {
+    if answer_key {
+        state(&app).require_admin(&app)?;
+    } else {
+        check_can_open(&app, &id)?;
+    }
+    let (m, base, source_id) = open_module(&app, &id)?;
+    if m.kind != module::ModuleKind::Printable {
+        return Err(Error::msg("This module isn't a printable."));
+    }
+    let rel = if answer_key { m.answer_key.clone().ok_or_else(|| Error::msg("This printable has no answer key."))? } else { m.entry.clone() };
+    let file = match m.package {
+        Some(_) => {
+            let root = content::module_files(&app, &id, &source_id, &m, &base).await?.root;
+            content::resolve_in(&root, rel.trim())?
+        }
+        None => Location::parse(rel.trim(), Some(&base))?,
+    };
+    let path = match &file {
+        Location::Local(p) => p.clone(),
+        Location::Remote(u) => {
+            let st = state(&app);
+            let bytes = content::fetch_cached(&st, &file).await.map_err(|e| Error::msg(format!("Couldn't get the file: {e}")))?;
+            let name = u.path_segments().and_then(|mut s| s.next_back()).filter(|n| !n.is_empty()).unwrap_or("printable.pdf");
+            let name: String = percent_encoding::percent_decode_str(name).decode_utf8_lossy().chars().map(|c| if c.is_alphanumeric() || "-_.".contains(c) { c } else { '_' }).collect();
+            let dir = st.paths.cache.join("printables").join(&source_id).join(&m.id);
+            let p = dir.join(if answer_key { format!("answer-key-{name}") } else { name });
+            util::write_atomic(&p, &bytes)?;
+            p
+        }
+    };
+    let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if !module::PRINTABLE_EXTS.contains(&ext.as_str()) {
+        return Err(Error::msg("This file type can't be opened."));
+    }
+    app.opener().open_path(path.display().to_string(), None::<&str>).map_err(|e| Error::msg(format!("Couldn't open the file: {e}")))
+}
+
 /// Record a report for the signed-in student. Admin previews aren't
 /// recorded (returns `None`).
 fn record(app: &AppHandle, id: &str, m: &module::Module, report: progress::Report) -> Result<Option<progress::ModuleProgress>> {
@@ -1165,6 +1224,8 @@ pub fn run() {
             assign_modules,
             unassign_modules,
             get_follows,
+            grade_module,
+            open_printable,
             get_package_status,
             download_package,
             package_storage,

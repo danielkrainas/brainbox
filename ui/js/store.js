@@ -34,7 +34,7 @@ export const S = {
   pkgStorage: null,
   // The module player: { id, preview, content? } (content: load_module's result)
   player: null,
-  // studentId -> moduleId -> { status: 'inProgress'|'completed', progress, bestScore, lastScore, attempts, timeSpentSecs, lastOpenedAt, completedAt, ... }
+  // studentId -> moduleId -> { status: 'inProgress'|'submitted'|'completed', submittedAt, gradedAt, gradeNote, progress, bestScore, lastScore, attempts, timeSpentSecs, lastOpenedAt, completedAt, ... }
   progress: {},
   dashStudent: 'all', // Dashboard filter: 'all' or a student id
   dashOpen: new Set(), // expanded student cards
@@ -78,6 +78,28 @@ export const progressOf = (studentId, moduleId) => S.progress[studentId]?.[modul
 
 /** Whether a student follows a course (by course key). */
 export const isFollowing = (studentId, courseId) => !!S.follows[studentId]?.some((f) => f.id === courseId);
+
+/**
+ * Where a student is with a printable: 'todo', 'handedIn' (waiting to be
+ * graded), 'returned' (graded below the pass mark: try again) or 'done'.
+ */
+export function printableState(p) {
+  if (p?.status === 'completed') return 'done';
+  if (p?.status === 'submitted') return 'handedIn';
+  if (p?.gradedAt) return 'returned';
+  return 'todo';
+}
+
+/** Printables handed in and waiting to be graded: [{ studentId, id, at }], oldest first. */
+export function needsGrading(studentIds) {
+  const out = [];
+  for (const sid of studentIds) {
+    for (const [id, p] of Object.entries(S.progress[sid] || {})) {
+      if (p.status === 'submitted') out.push({ studentId: sid, id, at: p.submittedAt || p.lastOpenedAt, title: p.title });
+    }
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
 
 /** Ids of the students a module is assigned to. */
 export const assignedTo = (moduleId) => Object.keys(S.assignments).filter((sid) => S.assignments[sid].some((a) => a.id === moduleId));

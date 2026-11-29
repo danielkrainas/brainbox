@@ -20,6 +20,7 @@ patterns. Update it as slices land.
 | 9 | Follow-the-course assignments: assigning a course follows it, and modules added later get assigned | **done** |
 | 10 | Zip module packages: `package` on a module, downloaded once, verified, unpacked and served offline; assigned packages prefetched | **done** |
 | 11 | Package cleanup and admin visibility: prune unused copies (auto + Settings), per-module download state with Download now / Try again | **done** |
+| 12 | Printable modules: print a PDF/image worksheet, hand it in, admin grades it against an admin-only answer key (score + note, pass mark) | **done** |
 
 ## Local data (app data dir, `dev.brainbox.app`)
 

@@ -6,7 +6,7 @@
 // that changes while it's open is done here, on the live DOM, by mount().
 
 import { icon } from './icons.js';
-import { S, progressOf } from './store.js';
+import { S, progressOf, printableState } from './store.js';
 import { esc, bytes } from './util.js';
 import { typeChip } from './modules.js';
 
@@ -62,6 +62,29 @@ function body(c) {
           ${m.description ? `<p>${esc(m.description)}</p>` : ''}
           <button class="btn primary lg" data-action="open-url" data-url="${esc(c.src)}">${icon('external')} Open in browser</button>
         </div></div>`;
+    case 'printable': {
+      const isImage = /\.(png|jpe?g|gif|webp)$/i.test(m.entry || '');
+      const graded = m.completion?.mode === 'graded';
+      const preview = S.player?.preview;
+      return `<div class="pl-printable"><div class="pl-card">
+          <div class="empty-ic">${icon('printer')}</div>
+          <h2>Print this one out</h2>
+          ${m.description ? `<p>${esc(m.description)}</p>` : ''}
+          <ol class="pr-steps">
+            <li><b>Print it.</b> It opens in your computer's viewer: print from there.</li>
+            <li><b>Do it on paper.</b></li>
+            <li>${graded ? '<b>Give it to a grown-up</b> to check, then press <b>I’ve handed it in</b>.' : '<b>Press I’m done</b> when you’ve finished.'}</li>
+          </ol>
+          <div class="pr-acts">
+            <button class="btn primary lg" data-action="open-printable" data-id="${esc(m.id)}">${icon('printer')} Print it</button>
+            ${preview && m.hasAnswerKey ? `<button class="btn ghost lg" data-action="open-printable" data-id="${esc(m.id)}" data-key="1">${icon('check')} Answer key</button>` : ''}
+            ${!preview && graded ? `<button class="btn ghost lg" data-action="hand-in" data-pr-handin hidden>${icon('upload')} I’ve handed it in</button>` : ''}
+          </div>
+          <div class="pr-state" data-pr-state hidden></div>
+        </div>
+        ${isImage ? `<img class="pr-preview" src="${esc(c.src)}" alt="${esc(m.title)}">` : ''}
+      </div>`;
+    }
     default:
       return `<div class="scr-center"><div class="pl-card"><div class="empty-ic">${icon('sparkle')}</div>
         <h2>Coming soon</h2><p>Brainbox can't run this kind of module yet.</p></div></div>`;
@@ -109,6 +132,7 @@ export function refreshStatus() {
   const status = root.querySelector('[data-pl-status]');
   const done = root.querySelector('[data-pl-done]');
   if (done) done.hidden = p?.status === 'completed';
+  refreshPrintable(root, p);
   if (!status) return;
   if (p?.status === 'completed') {
     const score = p.bestScore != null ? ` · best ${Math.round(p.bestScore * 100)}%` : '';
@@ -117,6 +141,27 @@ export function refreshStatus() {
   } else if (p?.attempts) {
     status.textContent = `Best so far: ${Math.round((p.bestScore || 0) * 100)}%`;
   }
+}
+
+/** Printables: what's happened to the student's sheet (live, since the
+ *  player's HTML must not change while it's open). */
+function refreshPrintable(root, p) {
+  const el = root.querySelector('[data-pr-state]');
+  const btn = root.querySelector('[data-pr-handin]');
+  if (!el) return;
+  const st = printableState(p);
+  const score = (v) => (v != null ? ` · ${Math.round(v * 100)}%` : '');
+  const note = p?.gradeNote ? `<div class="pr-note">“${esc(p.gradeNote)}”</div>` : '';
+  const text = {
+    todo: '',
+    handedIn: `${icon('clock')}<div><b>Handed in.</b> A grown-up will check it soon.</div>`,
+    returned: `${icon('refresh')}<div><b>Checked${score(p?.lastScore)}.</b> Have another go, then hand it in again.${note}</div>`,
+    done: `${icon('check')}<div><b>Checked${score(p?.bestScore)}. Well done!</b>${note}</div>`,
+  }[st];
+  el.hidden = !text;
+  el.className = `pr-state ${st}`;
+  el.innerHTML = text;
+  if (btn) btn.hidden = st === 'handedIn' || st === 'done';
 }
 
 // ---------------------------------------------------------------- quiz

@@ -226,6 +226,11 @@ async fn serve(app: &AppHandle, req: &Request<Vec<u8>>) -> Served {
     let (module, base) = st.module_and_base(&key).ok_or_else(|| not_found("no such module"))?;
     let files = module_files(app, &key, &sid, &module, &base).await.map_err(|e| not_found(&e.to_string()))?;
     let file = resolve_in(&files.root, &rel).map_err(|e| (StatusCode::FORBIDDEN, e.to_string()))?;
+    // A printable's folder may hold its answer key: only its entry (for the
+    // preview) is served.
+    if module.kind == crate::module::ModuleKind::Printable && file.display() != files.entry.display() {
+        return Err((StatusCode::FORBIDDEN, "not available".into()));
+    }
     let name = rel.rsplit('/').next().unwrap_or_default();
     let builder = Response::builder()
         .header(header::CONTENT_TYPE, mime(name))

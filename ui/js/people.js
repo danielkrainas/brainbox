@@ -128,6 +128,8 @@ function assignedCard(studentId, a, next = false) {
   const fresh = !p && Date.now() / 1000 - a.assignedAt < NEW_FOR;
   const meta = done
     ? `Done${p.bestScore != null ? ` · ${pct(p.bestScore)}` : ''}`
+    : p?.status === 'submitted' ? 'Handed in · waiting to be checked'
+    : p?.gradedAt ? `Checked · ${pct(p.lastScore ?? 0)} · try again`
     : p?.attempts ? `Best so far ${pct(p.bestScore)}`
     : [m?.subject || a.subject, m?.estimatedMinutes && `${m.estimatedMinutes} min`].filter(Boolean).map(esc).join(' · ');
   return `<button class="card stu-card${m ? '' : ' unavailable'}${done ? ' done' : ''}" data-action="open-assigned" data-id="${esc(a.id)}">
@@ -155,7 +157,7 @@ function studentHome() {
   const courseDone = (g) => g.items.every(isDone);
   const courseBlock = (g) => {
     const n = g.items.filter(isDone).length;
-    const next = g.items.find((a) => !isDone(a) && catalogModule(a.id));
+    const next = g.items.find((a) => !isDone(a) && progressOf(s.id, a.id)?.status !== 'submitted' && catalogModule(a.id));
     return `<div class="stu-course">
       <div class="stu-course-head">${icon('layers')}<h3>${esc(g.title)}</h3>
         <span class="n">${n} of ${g.items.length} done</span>
@@ -238,6 +240,8 @@ export function familyPage() {
 function progressPill(p) {
   if (!p) return '<span class="pill prog-none">Not started</span>';
   if (p.status === 'completed') return `<span class="pill prog-done">${icon('check')} Completed ${esc(ago(p.completedAt).toLowerCase())}</span>`;
+  if (p.status === 'submitted') return `<span class="pill prog-hand">${icon('clock')} Handed in</span>`;
+  if (p.gradedAt) return `<span class="pill prog-going">Returned · ${pct(p.lastScore ?? 0)}</span>`;
   return `<span class="pill prog-going">In progress${p.progress > 0 ? ` · ${pct(p.progress)}` : ''}</span>`;
 }
 
@@ -256,7 +260,7 @@ function assignmentRow(studentId, a) {
     ${typeIcon(m || a)}
     <div class="l"><div class="t">${title}</div><div class="d">${sub}${stats ? `<br>${stats}` : ''}${why ? `<br><span class="warn-text">${esc(why)}</span>` : ''}${pkgNote}</div></div>
     ${progressPill(p)}
-    <div class="row-acts"><button class="btn sm ghost" data-action="unassign" data-sid="${esc(studentId)}" data-mid="${esc(a.id)}">Unassign</button></div>
+    <div class="row-acts">${a.type === 'printable' && m ? `<button class="btn sm ${p?.status === 'submitted' ? 'primary' : 'ghost'}" data-action="grade" data-sid="${esc(studentId)}" data-mid="${esc(a.id)}">${p?.status === 'completed' ? 'Regrade' : 'Grade'}</button>` : ''}<button class="btn sm ghost" data-action="unassign" data-sid="${esc(studentId)}" data-mid="${esc(a.id)}">Unassign</button></div>
   </div>`;
 }
 

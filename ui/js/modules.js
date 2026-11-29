@@ -3,7 +3,7 @@
 // Pure render functions.
 
 import { icon } from './icons.js';
-import { S, sources, source, multi, modules, catalogModule, assignedTo, courses, catalogCourse, courseModules, courseStatus, isFollowing } from './store.js';
+import { S, sources, source, multi, modules, catalogModule, assignedTo, courses, catalogCourse, courseModules, courseStatus, isFollowing, progressOf, printableState } from './store.js';
 import { esc, ago, bytes } from './util.js';
 import { art, sourceIcon } from './views.js';
 import { avatar } from './people.js';
@@ -14,6 +14,7 @@ export const TYPES = {
   quiz: { label: 'Quiz', plural: 'Quizzes', icon: 'quiz' },
   html: { label: 'Interactive', plural: 'Interactive', icon: 'sparkle' },
   external: { label: 'Web link', plural: 'Web links', icon: 'external' },
+  printable: { label: 'Printable', plural: 'Printables', icon: 'printer' },
 };
 
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -44,6 +45,7 @@ export function completionText(m) {
     case 'score': return c.pass != null ? `Score ${Math.round(c.pass * 100)}% or more` : 'Finished';
     case 'reported': return 'When the module says it’s done';
     case 'manual': return 'Marked as done';
+    case 'graded': return c.pass != null ? `Graded ${Math.round(c.pass * 100)}% or more` : 'A grown-up grades it';
     default: return '—';
   }
 }
@@ -98,10 +100,31 @@ function assignedBadge(m) {
 /** Module page sidebar: who has this module. */
 function assignedCard(m) {
   const students = (S.profiles?.students || []).filter((s) => assignedTo(m.id).includes(s.id));
+  const row = (s) => {
+    if (m.type !== 'printable') return `<a class="who-row" href="#/student/${encodeURIComponent(s.id)}">${avatar(s, 'sm')}<span>${esc(s.alias)}</span></a>`;
+    // Printables: where each student is, and grading.
+    const p = progressOf(s.id, m.id);
+    const st = printableState(p);
+    const sub = { done: `Done${p?.bestScore != null ? ` · ${pctText(p.bestScore)}` : ''}`, handedIn: 'Handed in', returned: `Returned · ${pctText(p?.lastScore)}`, todo: 'Not handed in' }[st];
+    return `<div class="who-row grade-row"><a href="#/student/${encodeURIComponent(s.id)}">${avatar(s, 'sm')}<span>${esc(s.alias)}</span></a>
+      <span class="muted${st === 'handedIn' ? ' hot' : ''}">${esc(sub)}</span>
+      <button class="btn sm ${st === 'handedIn' ? 'primary' : 'ghost'}" data-action="grade" data-sid="${esc(s.id)}" data-mid="${esc(m.id)}">${st === 'done' ? 'Regrade' : 'Grade'}</button></div>`;
+  };
   return `<div class="side-card assigned-card"><div class="k">Assigned to</div>
-    ${students.length
-      ? students.map((s) => `<a class="who-row" href="#/student/${encodeURIComponent(s.id)}">${avatar(s, 'sm')}<span>${esc(s.alias)}</span></a>`).join('')
-      : '<p class="muted">No one yet.</p>'}
+    ${students.length ? students.map(row).join('') : '<p class="muted">No one yet.</p>'}
+  </div>`;
+}
+
+const pctText = (v) => (v == null ? '—' : `${Math.round(v * 100)}%`);
+
+/** Printables: open the sheet or the answer key to print. */
+function printableCard(m) {
+  return `<div class="side-card pr-card"><div class="k">Printable${m.points ? ` · out of ${m.points}` : ''}</div>
+    <div class="pr-acts">
+      <button class="btn sm ghost" data-action="open-printable" data-id="${esc(m.id)}">${icon('printer')} Open printable</button>
+      ${m.hasAnswerKey ? `<button class="btn sm ghost" data-action="open-printable" data-id="${esc(m.id)}" data-key="1">${icon('check')} Answer key</button>` : '<span class="muted">No answer key in the catalog.</span>'}
+    </div>
+    <p class="muted">Only you can open the answer key. Students hand in their sheet, then you grade it here or on their page.</p>
   </div>`;
 }
 
@@ -242,6 +265,7 @@ export function modulePage(id) {
         ${m.tags?.length ? `<div class="block"><h2>Tags</h2><div class="tags">${m.tags.map((t) => `<span class="chip">${esc(t)}</span>`).join('')}</div></div>` : ''}
       </div>
       <aside>
+        ${m.type === 'printable' ? printableCard(m) : ''}
         ${assignedCard(m)}
         <div class="side-card">
           ${kv('Type', esc(TYPES[m.type]?.label || m.type))}
@@ -254,7 +278,7 @@ export function modulePage(id) {
           ${src?.fetchedAt ? kv('Catalog synced', esc(ago(src.fetchedAt))) : ''}
         </div>
         ${m.package ? packageCard(m) : ''}
-        ${m.entry ? `<div class="side-card entry-card"><div class="k">${m.package ? 'Entry in package' : 'Entry'}</div><code class="selectable">${esc(m.entry.startsWith('data:') ? '(inline)' : m.entry)}</code></div>` : ''}
+        ${m.entry && m.type !== 'printable' ? `<div class="side-card entry-card"><div class="k">${m.package ? 'Entry in package' : 'Entry'}</div><code class="selectable">${esc(m.entry.startsWith('data:') ? '(inline)' : m.entry)}</code></div>` : ''}
       </aside>
     </div>`;
 }

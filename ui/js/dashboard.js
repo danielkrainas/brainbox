@@ -2,7 +2,7 @@
 // functions over S.profiles, S.assignments and S.progress.
 
 import { icon } from './icons.js';
-import { S, assignmentsOf, progressOf, catalogModule } from './store.js';
+import { S, assignmentsOf, progressOf, catalogModule, needsGrading } from './store.js';
 import { esc, ago } from './util.js';
 import { avatar, displayName } from './people.js';
 import { typeIcon, TYPES } from './modules.js';
@@ -40,6 +40,14 @@ function activity(students, limit = 12) {
   for (const s of students) {
     for (const [id, p] of Object.entries(S.progress[s.id] || {})) {
       const title = catalogModule(id)?.title || p.title;
+      if (p.type === 'printable') {
+        // Printables: handed in and graded, rather than "worked on".
+        if (p.submittedAt && p.status === 'submitted') items.push({ at: p.submittedAt, s, id, title, type: p.type, text: 'handed in' });
+        if (p.gradedAt && p.status !== 'completed') items.push({ at: p.gradedAt, s, id, title, type: p.type, text: p.lastScore != null ? `got ${pct(p.lastScore)} (to try again) on` : 'was given back' });
+        if (p.completedAt) items.push({ at: p.completedAt, s, id, title, type: p.type, text: `completed${p.bestScore != null ? ` with ${pct(p.bestScore)}` : ''}`, done: true });
+        if (!p.submittedAt && !p.gradedAt && p.status !== 'completed') items.push({ at: p.lastOpenedAt, s, id, title, type: p.type, text: 'started' });
+        continue;
+      }
       if (p.completedAt) items.push({ at: p.completedAt, s, id, title, type: p.type, text: `completed${p.bestScore != null ? ` with ${pct(p.bestScore)}` : ''}`, done: true });
       // An open after completing is a revisit; one before it is part of
       // the completion and not listed separately.
@@ -63,6 +71,7 @@ function moduleRow(studentId, a) {
   const m = catalogModule(a.id);
   const status = !p ? '<span class="pill prog-none">Not started</span>'
     : p.status === 'completed' ? `<span class="pill prog-done">${icon('check')} Done</span>`
+    : p.status === 'submitted' ? `<span class="pill prog-hand">${icon('clock')} Handed in</span>`
     : `<span class="pill prog-going">In progress${p.progress > 0 ? ` · ${pct(p.progress)}` : ''}</span>`;
   const bits = p ? [p.bestScore != null && `best ${pct(p.bestScore)}${p.attempts > 1 ? ` (${p.attempts} tries)` : ''}`, p.timeSpentSecs && duration(p.timeSpentSecs), `last ${ago(p.lastOpenedAt).toLowerCase()}`].filter(Boolean) : [`assigned ${ago(a.assignedAt).toLowerCase()}`];
   return `<div class="dash-mod">
@@ -94,6 +103,18 @@ function studentCard(x, open) {
       <div class="dash-stu-acts"><a class="btn sm ghost" href="#/student/${encodeURIComponent(s.id)}">Manage ${esc(s.alias)}</a>
         <button class="btn sm ghost" data-action="assign-student" data-id="${esc(s.id)}">${icon('plus')} Assign modules</button></div></div>` : ''}
   </section>`;
+}
+
+/** Printables handed in and waiting to be graded. */
+function gradingHtml(students) {
+  const items = needsGrading(students.map((s) => s.id));
+  if (!items.length) return '';
+  const byId = Object.fromEntries(students.map((s) => [s.id, s]));
+  return `<div class="section-head"><h2>To grade</h2><span class="link" style="cursor:default">${items.length}</span></div>
+    <ol class="dash-feed dash-grade">${items.map((x) => `<li>${avatar(byId[x.studentId], 'sm')}
+      <div class="grow"><b>${esc(byId[x.studentId].alias)}</b> handed in <a href="#/module/${encodeURIComponent(x.id)}">${esc(catalogModule(x.id)?.title || x.title)}</a>
+        <div class="when">${esc(ago(x.at))}</div></div>
+      <button class="btn sm primary" data-action="grade" data-sid="${esc(x.studentId)}" data-mid="${esc(x.id)}">Grade</button></li>`).join('')}</ol>`;
 }
 
 export function dashboardPage() {
@@ -142,7 +163,7 @@ export function dashboardPage() {
     </div>
     <div class="dash-cols">
       <div><div class="section-head"><h2>Students</h2></div>${xs.map((x) => studentCard(x, isOpen(x.s.id))).join('')}</div>
-      <aside><div class="section-head"><h2>Recent activity</h2></div>${feedHtml}</aside>
+      <aside>${gradingHtml(shown)}<div class="section-head"><h2>Recent activity</h2></div>${feedHtml}</aside>
     </div>
   </div>`;
 }

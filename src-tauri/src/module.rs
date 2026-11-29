@@ -38,6 +38,18 @@ pub enum ModuleKind {
     Html,
     /// A web page opened in the system browser.
     External,
+    /// A worksheet (PDF or image) the student prints and does on paper. An
+    /// admin checks it against the `answerKey` and records the result.
+    Printable,
+}
+
+/// File types a printable (and its answer key) may be: opened with the
+/// system's viewer, so nothing that could run.
+pub const PRINTABLE_EXTS: &[&str] = &["pdf", "png", "jpg", "jpeg", "gif", "webp"];
+
+fn printable_ext_ok(path: &str) -> bool {
+    let p = path.split(['?', '#']).next().unwrap_or_default();
+    p.rsplit_once('.').is_some_and(|(_, e)| PRINTABLE_EXTS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
 /// How a module counts as completed.
@@ -52,6 +64,8 @@ pub enum CompletionMode {
     Manual,
     /// The HTML module says so through the runtime API.
     Reported,
+    /// An admin grades it (printables). With `pass`, the grade must reach it.
+    Graded,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -105,6 +119,13 @@ pub struct Module {
     /// Defaults by type; see [`Module::completion`].
     #[serde(default, rename = "completion")]
     pub completion_rule: Option<Completion>,
+    /// Printables: the grading guide / answer sheet (a file like `entry`).
+    /// Only admins can open it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer_key: Option<String>,
+    /// Printables: how many marks it's out of (pre-fills grading).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub points: Option<u32>,
     /// The course this module is in, set by `catalog::parse` (never read
     /// from the catalog's module entry itself).
     #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
@@ -127,6 +148,7 @@ impl Module {
                 ModuleKind::Quiz => CompletionMode::Score,
                 ModuleKind::Html => CompletionMode::Reported,
                 ModuleKind::External => CompletionMode::Manual,
+                ModuleKind::Printable => CompletionMode::Graded,
             },
             pass: None,
         })
@@ -150,19 +172,39 @@ impl Module {
                 return Err(Error::msg(format!("{what}: with a package, \"entry\" must be a path inside the zip")));
             }
         }
+        if self.kind == ModuleKind::Printable {
+            for (field, path) in [("entry", Some(&self.entry)), ("answerKey", self.answer_key.as_ref())] {
+                if let Some(p) = path {
+                    if !printable_ext_ok(p.trim()) {
+                        return Err(Error::msg(format!("{what}: a printable's {field} must be a {} file", PRINTABLE_EXTS.join("/"))));
+                    }
+                }
+            }
+            if let Some(k) = &self.answer_key {
+                if self.package.is_some() && !crate::packages::check_inner_path(k.trim()) {
+                    return Err(Error::msg(format!("{what}: with a package, \"answerKey\" must be a path inside the zip")));
+                }
+            }
+        } else if self.answer_key.is_some() || self.points.is_some() {
+            return Err(Error::msg(format!("{what}: \"answerKey\" and \"points\" are only for printables")));
+        }
+        if self.points == Some(0) {
+            return Err(Error::msg(format!("{what}: \"points\" must be at least 1")));
+        }
         let c = self.completion();
         let ok = match c.mode {
             CompletionMode::View => matches!(self.kind, ModuleKind::Article | ModuleKind::Video),
             CompletionMode::Score => matches!(self.kind, ModuleKind::Quiz | ModuleKind::Html),
             CompletionMode::Reported => self.kind == ModuleKind::Html,
+            CompletionMode::Graded => self.kind == ModuleKind::Printable,
             CompletionMode::Manual => true,
         };
         if !ok {
             return Err(Error::msg(format!("{what}: completion mode {:?} doesn't apply to {:?} modules", c.mode, self.kind).to_lowercase()));
         }
         if let Some(p) = c.pass {
-            if c.mode != CompletionMode::Score || !(0.0..=1.0).contains(&p) {
-                return Err(Error::msg(format!("{what}: \"pass\" must be between 0 and 1, with mode \"score\"")));
+            if !matches!(c.mode, CompletionMode::Score | CompletionMode::Graded) || !(0.0..=1.0).contains(&p) {
+                return Err(Error::msg(format!("{what}: \"pass\" must be between 0 and 1, with mode \"score\" or \"graded\"")));
             }
         }
         Ok(())
@@ -215,6 +257,10 @@ pub struct ModuleView {
     pub completion: Completion,
     /// `<sourceId>:<courseId>` of the course it's in, if any.
     pub course_id: Option<String>,
+    /// Printables: whether there's an answer key (its location isn't sent:
+    /// students get this view too).
+    pub has_answer_key: bool,
+    pub points: Option<u32>,
     pub course_title: Option<String>,
 }
 
@@ -247,6 +293,8 @@ impl ModuleView {
             featured: m.featured,
             completion: m.completion(),
             course_id: m.course.as_ref().map(|c| key(source_id, &c.id)),
+            has_answer_key: m.answer_key.is_some(),
+            points: m.points,
             course_title: m.course.as_ref().map(|c| c.title.clone()),
         }
     }
@@ -299,6 +347,22 @@ mod tests {
         assert!(one(r#"{"id":"a","title":"A","type":"quiz","entry":"x","completion":{"mode":"score","pass":70}}"#).is_err());
         assert!(one(r#"{"id":"a:b","title":"A","type":"article","entry":"x"}"#).is_err(), "bad id");
         assert!(parse(br#"{"modules":[{"id":"a","title":"A","type":"article","entry":"x"},{"id":"a","title":"B","type":"video","entry":"y"}]}"#).is_err());
+    }
+
+    #[test]
+    fn printables() {
+        let m = one(r#"{"id":"w","title":"W","type":"printable","entry":"w.pdf","answerKey":"w-key.PDF","points":10}"#).unwrap();
+        assert_eq!(m.completion(), Completion { mode: CompletionMode::Graded, pass: None });
+        let v = ModuleView::from_module(&m, None, "s");
+        assert!(v.has_answer_key && v.points == Some(10));
+        assert!(serde_json::to_string(&v).unwrap().find("w-key").is_none(), "the key's location isn't in the view");
+        assert!(one(r#"{"id":"w","title":"W","type":"printable","entry":"w.png","completion":{"mode":"graded","pass":0.7}}"#).is_ok());
+        assert!(one(r#"{"id":"w","title":"W","type":"printable","entry":"w.pdf","completion":{"mode":"manual"}}"#).is_ok());
+        assert!(one(r#"{"id":"w","title":"W","type":"printable","entry":"w.exe"}"#).is_err(), "not a document");
+        assert!(one(r#"{"id":"w","title":"W","type":"printable","entry":"w.pdf","answerKey":"k.sh"}"#).is_err());
+        assert!(one(r#"{"id":"w","title":"W","type":"printable","entry":"w.pdf","points":0}"#).is_err());
+        assert!(one(r#"{"id":"a","title":"A","type":"article","entry":"a.md","answerKey":"k.pdf"}"#).is_err(), "key on a non-printable");
+        assert!(one(r#"{"id":"a","title":"A","type":"quiz","entry":"q.json","completion":{"mode":"graded"}}"#).is_err());
     }
 
     #[test]

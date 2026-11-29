@@ -38,6 +38,8 @@ pub struct StudentProgress {
 #[serde(rename_all = "camelCase")]
 pub enum Status {
     InProgress,
+    /// A printable handed in, waiting for an admin to grade it.
+    Submitted,
     Completed,
 }
 
@@ -62,6 +64,15 @@ pub struct ModuleProgress {
     pub best_score: Option<f32>,
     #[serde(default)]
     pub time_spent_secs: u64,
+    /// Printables: when it was last handed in, and graded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub submitted_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graded_at: Option<u64>,
+    /// The admin's note to the student with the last grade. Kept on this
+    /// computer only (never in events).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grade_note: Option<String>,
     // Context, for the dashboard and events.
     pub catalog_url: String,
     pub module_id: String,
@@ -114,6 +125,8 @@ pub enum Report {
     },
     /// The student says they're done (manual-completion modules).
     MarkDone,
+    /// The student has handed in a printable for grading.
+    HandIn,
     /// Time spent since the last report.
     Time { secs: u64 },
 }
@@ -148,31 +161,11 @@ impl StudentProgress {
         if matches!(report, Report::MarkDone) && rule.mode != CompletionMode::Manual {
             return Err(Error::msg("This module is completed by working through it, not by marking it done."));
         }
+        if matches!(report, Report::HandIn) && rule.mode != CompletionMode::Graded {
+            return Err(Error::msg("Only printables that a grown-up grades are handed in."));
+        }
         let mut events = Vec::new();
-        let p = self.modules.entry(s.key.to_string()).or_insert_with(|| ModuleProgress {
-            status: Status::InProgress,
-            progress: 0.0,
-            first_opened_at: at,
-            last_opened_at: at,
-            completed_at: None,
-            opens: 0,
-            attempts: 0,
-            last_score: None,
-            best_score: None,
-            time_spent_secs: 0,
-            catalog_url: String::new(),
-            module_id: String::new(),
-            module_version: String::new(),
-            title: String::new(),
-            kind: s.module.kind,
-        });
-        // Keep the context current.
-        p.catalog_url = s.catalog_url.to_string();
-        p.module_id = s.module.id.clone();
-        p.module_version = s.module.version.clone();
-        p.title = s.module.title.clone();
-        p.kind = s.module.kind;
-
+        let p = self.entry(s, at);
         let mut complete = false;
         match report {
             Report::Opened => {
@@ -200,15 +193,96 @@ impl StudentProgress {
                         (None, _) => true,
                         (Some(_), None) => false,
                     },
-                    CompletionMode::Manual => false,
+                    CompletionMode::Manual | CompletionMode::Graded => false,
                 };
                 if !complete {
                     p.progress = p.progress.max(if rule.mode == CompletionMode::Score { 0.5 } else { 1.0 });
                 }
             }
             Report::MarkDone => complete = true,
+            Report::HandIn => {
+                p.submitted_at = Some(at);
+                p.progress = p.progress.max(0.5);
+                if p.status != Status::Completed {
+                    p.status = Status::Submitted;
+                }
+            }
             Report::Time { secs } => p.time_spent_secs += secs.min(MAX_TIME_PER_REPORT),
         }
+        self.finish(s, at, complete, events);
+        Ok(&self.modules[s.key])
+    }
+
+    /// An admin grading a printable: `score` 0-1, or `None` to accept it
+    /// without a score. It's complete unless the rule's `pass` isn't met,
+    /// in which case it goes back to the student to try again. Works
+    /// whether or not the student pressed "hand in".
+    pub fn grade(&mut self, s: &Subject, score: Option<f32>, note: Option<String>) -> Result<&ModuleProgress> {
+        if s.module.kind != ModuleKind::Printable {
+            return Err(Error::msg("Only printables are graded."));
+        }
+        let score = match score {
+            Some(sc) if !sc.is_finite() || !(0.0..=1.0).contains(&sc) => return Err(Error::msg("The score must be between 0% and 100%.")),
+            other => other,
+        };
+        let at = now();
+        let rule = s.module.completion();
+        let mut events = Vec::new();
+        let p = self.entry(s, at);
+        if let Some(sc) = score {
+            p.attempts += 1;
+            p.last_score = Some(sc);
+            p.best_score = Some(p.best_score.map_or(sc, |b| b.max(sc)));
+            events.push((EventKind::Attempt, Some(sc)));
+        }
+        p.graded_at = Some(at);
+        p.grade_note = note.map(|n| n.trim().chars().take(2000).collect::<String>()).filter(|n| !n.is_empty());
+        let complete = match (rule.mode, rule.pass, score) {
+            (CompletionMode::Graded, Some(pass), Some(sc)) => sc + 1e-6 >= pass,
+            _ => true,
+        };
+        if !complete && p.status != Status::Completed {
+            p.status = Status::InProgress;
+        }
+        self.finish(s, at, complete, events);
+        Ok(&self.modules[s.key])
+    }
+
+    /// A module's progress record, created on first use, with its context
+    /// kept current.
+    fn entry(&mut self, s: &Subject, at: u64) -> &mut ModuleProgress {
+        let p = self.modules.entry(s.key.to_string()).or_insert_with(|| ModuleProgress {
+            status: Status::InProgress,
+            progress: 0.0,
+            first_opened_at: at,
+            last_opened_at: at,
+            completed_at: None,
+            opens: 0,
+            attempts: 0,
+            last_score: None,
+            best_score: None,
+            time_spent_secs: 0,
+            submitted_at: None,
+            graded_at: None,
+            grade_note: None,
+            catalog_url: String::new(),
+            module_id: String::new(),
+            module_version: String::new(),
+            title: String::new(),
+            kind: s.module.kind,
+        });
+        // Keep the context current.
+        p.catalog_url = s.catalog_url.to_string();
+        p.module_id = s.module.id.clone();
+        p.module_version = s.module.version.clone();
+        p.title = s.module.title.clone();
+        p.kind = s.module.kind;
+        p
+    }
+
+    /// Mark completion and log events.
+    fn finish(&mut self, s: &Subject, at: u64, complete: bool, mut events: Vec<(EventKind, Option<f32>)>) {
+        let p = self.modules.get_mut(s.key).expect("entry() made it");
         if complete && p.status != Status::Completed {
             p.status = Status::Completed;
             p.completed_at = Some(at);
@@ -219,7 +293,7 @@ impl StudentProgress {
         }
 
         let completion = p.progress;
-        for (kind, score) in events {
+        for (kind, score) in events.drain(..) {
             self.events.push(Event {
                 id: uuid::Uuid::new_v4().to_string(),
                 at,
@@ -235,7 +309,6 @@ impl StudentProgress {
             let extra = self.events.len() - MAX_EVENTS;
             self.events.drain(..extra);
         }
-        Ok(&self.modules[s.key])
     }
 }
 
@@ -287,6 +360,36 @@ mod tests {
 
         let article = module(r#"{"id":"m","title":"T","type":"article","entry":"a.md"}"#);
         assert!(apply(&mut StudentProgress::default(), &article, Report::MarkDone).is_err());
+    }
+
+    #[test]
+    fn printables_are_handed_in_and_graded() {
+        let m = module(r#"{"id":"m","title":"T","type":"printable","entry":"w.pdf","completion":{"mode":"graded","pass":0.7}}"#);
+        let sub = Subject { key: "s:m", module: &m, catalog_url: "https://x/catalog.json" };
+        let mut p = StudentProgress::default();
+        assert!(apply(&mut p, &m, Report::MarkDone).is_err(), "students can't mark it done");
+        let r = apply(&mut p, &m, Report::HandIn).unwrap();
+        assert_eq!((r.status, r.submitted_at.is_some()), (Status::Submitted, true));
+
+        // Below the pass mark: back to the student, with the note.
+        let r = p.grade(&sub, Some(0.5), Some("  Check question 3 ".into())).unwrap().clone();
+        assert_eq!((r.status, r.last_score, r.grade_note.as_deref()), (Status::InProgress, Some(0.5), Some("Check question 3")));
+        apply(&mut p, &m, Report::HandIn).unwrap();
+        let r = p.grade(&sub, Some(0.9), None).unwrap().clone();
+        assert_eq!((r.status, r.best_score, r.attempts, r.grade_note), (Status::Completed, Some(0.9), 2, None));
+        // Handing in again after it's done doesn't undo it.
+        assert_eq!(apply(&mut p, &m, Report::HandIn).unwrap().status, Status::Completed);
+        let kinds: Vec<_> = p.events.iter().map(|e| e.kind).collect();
+        assert_eq!(kinds, [EventKind::Attempt, EventKind::Attempt, EventKind::Completed]);
+        assert!(!serde_json::to_string(&p.events).unwrap().contains("question 3"), "notes stay local");
+
+        // Accepting without a score completes it; bad scores and other types are refused.
+        let mut q = StudentProgress::default();
+        assert_eq!(q.grade(&sub, None, None).unwrap().status, Status::Completed);
+        assert!(q.grade(&sub, Some(1.5), None).is_err());
+        let art = module(r#"{"id":"m","title":"T","type":"article","entry":"a.md"}"#);
+        assert!(q.grade(&Subject { key: "s:a", module: &art, catalog_url: "" }, Some(1.0), None).is_err());
+        assert!(apply(&mut q, &art, Report::HandIn).is_err());
     }
 
     #[test]

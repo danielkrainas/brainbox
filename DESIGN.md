@@ -69,6 +69,7 @@ publish: a parent, a tutor, a co-op or a curriculum author.
   - `score`: reaches the `pass` mark.
   - `reported`: the HTML module says it's done.
   - `manual`: marked done.
+  - `graded`: an admin grades it (printables), reaching `pass` if one is set.
 
   Each type has a default rule. The rule is applied in the backend from
   the player's reports (`opened`, `progress`, `finished`, `markDone` and
@@ -97,6 +98,13 @@ publish: a parent, a tutor, a co-op or a curriculum author.
   - **Talking to the app:** `postMessage({ brainbox: 1, type: ready|progress|complete })`.
 - **Videos:** `<video>`, from local files or remote URLs.
 - **External modules:** opened in the system browser and completed manually.
+- **Printables:** a PDF or image that the student prints, opened in the system
+  viewer. Remote files are cached first, and only those file types can be
+  opened. The student hands it in (progress status `submitted`), then an admin
+  grades it with a score, or none, and an optional note. A grade below `pass`
+  returns it to the student. The `answerKey` opens only for an admin. Its
+  location isn't in the module view students get, and `bbmod://` serves a
+  printable's entry file and nothing else.
 
 ### Data (app data folder)
 | File | Contents |

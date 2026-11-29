@@ -1,11 +1,11 @@
 import { icon } from './icons.js';
-import { S, isAdmin, assignedTo, assignmentsOf, modules as allModules, catalogModule, catalogCourse, courseModules, courseStatus, isFollowing, courses as allCourses, sources, source, multi } from './store.js';
+import { S, isAdmin, assignedTo, assignmentsOf, progressOf, modules as allModules, catalogModule, catalogCourse, courseModules, courseStatus, isFollowing, courses as allCourses, sources, source, multi } from './store.js';
 import * as V from './views.js';
 import * as P from './people.js';
 import * as M from './modules.js';
 import * as PL from './player.js';
 import * as D from './dashboard.js';
-import { applyTheme, accentVars, esc, bytes } from './util.js';
+import { applyTheme, accentVars, esc, bytes, ago } from './util.js';
 
 const T = window.__TAURI__;
 const invoke = T.core.invoke;
@@ -838,6 +838,51 @@ const actions = {
       await call('unassign_modules', { studentIds: remove, moduleIds: ids });
     }
     if (add.length || remove.length) toast({ title: 'Assignments saved', sub: c.title, kind: 'ok', ms: 3000 });
+  },
+  /** Printables: open the sheet (or, for an admin, the answer key) to print. */
+  async 'open-printable'({ id, key }) {
+    await call('open_printable', { id, answerKey: key === '1' });
+  },
+  /** Student: hand in a printable for grading. */
+  async 'hand-in'() {
+    await PL.report('handIn');
+    toast({ title: 'Handed in', sub: 'A grown-up will check it soon.', kind: 'ok', ms: 3000 });
+  },
+  /** Admin: grade a student's printable. */
+  async grade({ sid, mid }) {
+    const s = S.profiles?.students.find((x) => x.id === sid);
+    const m = catalogModule(mid);
+    if (!s || !m) return toast({ title: "Can't grade this right now", sub: 'Its catalog may be offline or turned off.', kind: 'err' });
+    const p = progressOf(sid, mid);
+    const out = m.points || '';
+    const pass = m.completion?.pass;
+    const handed = p?.status === 'submitted' ? `Handed in ${ago(p.submittedAt).toLowerCase()}.` : "Not handed in through Brainbox, but you can still grade the paper.";
+    const graded = await formModal({
+      title: `Grade “${m.title}”`,
+      text: `<b>${esc(s.alias)}</b>. ${esc(handed)} Enter how many they got right${pass != null ? ` (${Math.round(pass * 100)}% or more to pass)` : ''}, or leave both empty to just mark it done.`,
+      fields: [
+        { name: 'correct', label: 'Correct', type: 'number', value: '', attrs: 'min="0" step="any" inputmode="decimal"' },
+        { name: 'outOf', label: 'Out of', type: 'number', value: out, attrs: 'min="1" step="any" inputmode="decimal"' },
+      ],
+      extra: `<label class="field"><span>Note for ${esc(s.alias)} (optional)</span><textarea class="input" name="note" rows="3" maxlength="2000"></textarea></label>
+        ${m.hasAnswerKey ? `<button type="button" class="btn sm ghost grade-key" data-m="key">${icon('check')} Open answer key</button>` : ''}`,
+      ok: 'Save grade',
+      onExtra: (which) => { if (which === 'key') call('open_printable', { id: mid, answerKey: true }).catch(() => {}); },
+      submit: async (v) => {
+        const c = v.correct.trim(), o = v.outOf.trim();
+        let score = null;
+        if (c || o) {
+          const cn = Number(c), on = Number(o);
+          if (!c || !o || !Number.isFinite(cn) || !Number.isFinite(on) || on <= 0) throw new Error('Enter both numbers, with "Out of" more than 0.');
+          if (cn < 0 || cn > on) throw new Error('"Correct" must be between 0 and "Out of".');
+          score = cn / on;
+        }
+        return invoke('grade_module', { studentId: sid, id: mid, score, note: v.note || null });
+      },
+    });
+    if (!graded) return;
+    const passed = graded.status === 'completed';
+    toast({ title: passed ? 'Graded' : 'Returned to try again', sub: `${s.alias}${graded.lastScore != null ? ` · ${Math.round(graded.lastScore * 100)}%` : ''}`, kind: 'ok', ms: 3000 });
   },
   /** Module page: download a module's package now (or retry). */
   async 'download-package'({ id }) {

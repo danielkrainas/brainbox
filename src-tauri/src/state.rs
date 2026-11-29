@@ -114,9 +114,19 @@ impl AppState {
     /// Record what happened in a module for a student, persist it, and
     /// notify the UI.
     pub fn record_progress(&self, app: &AppHandle, student_id: &str, s: &Subject, report: Report) -> Result<ModuleProgress> {
+        self.update_progress(app, student_id, |p| p.apply(s, report).cloned())
+    }
+
+    /// Change a student's progress, persist it, and notify the UI.
+    pub fn update_progress(
+        &self,
+        app: &AppHandle,
+        student_id: &str,
+        f: impl FnOnce(&mut crate::progress::StudentProgress) -> Result<ModuleProgress>,
+    ) -> Result<ModuleProgress> {
         let mut all = self.progress.lock().unwrap();
         let mut mine = all.get(student_id).cloned().unwrap_or_default();
-        let out = mine.apply(s, report)?.clone();
+        let out = f(&mut mine)?;
         mine.save(&self.paths.progress_file(student_id))?;
         all.insert(student_id.to_string(), mine);
         drop(all);
