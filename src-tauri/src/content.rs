@@ -5,7 +5,9 @@
 //! maps to the folder its `entry` is in. Requests can't leave that folder.
 //! Local catalogs are read from disk (with Range support so video can seek);
 //! remote files are fetched network-first and kept in `cache/modules/` so a
-//! module that has been opened once keeps working offline.
+//! module that has been opened once keeps working offline. A packaged module
+//! (see `packages`) is served from its unpacked zip instead, rooted at the
+//! zip's top level.
 //!
 //! Interactive (HTML) modules run in a sandboxed iframe on this origin. Their
 //! pages get a Content-Security-Policy that only allows this origin: no
@@ -66,6 +68,38 @@ pub fn entry_parts(entry: &Location) -> Result<(Location, String)> {
             let name = p.file_name().ok_or_else(|| Error::msg("the module's entry must be a file"))?.to_string_lossy().to_string();
             let dir = p.parent().map(Path::to_path_buf).unwrap_or_default();
             Ok((Location::Local(dir), encode_path(&name)))
+        }
+    }
+}
+
+/// Where a module's files come from.
+pub struct ModuleFiles {
+    /// The folder requests are confined to.
+    pub root: Location,
+    /// The entry's path under [`module_base`] (URL-encoded).
+    pub entry_name: String,
+    /// The entry file itself.
+    pub entry: Location,
+}
+
+/// A module's files. For a packaged module this downloads and unpacks the
+/// package first if needed.
+pub async fn module_files(app: &AppHandle, key: &str, source_id: &str, m: &crate::module::Module, base: &Location) -> Result<ModuleFiles> {
+    match m.package_location(Some(base)) {
+        None => {
+            let entry = m.entry_location(Some(base))?;
+            let (root, entry_name) = entry_parts(&entry)?;
+            Ok(ModuleFiles { root, entry_name, entry })
+        }
+        Some(pkg) => {
+            let pkg_loc = pkg?;
+            let spec = m.package.as_ref().expect("has a package");
+            let dir = crate::packages::ensure(app, key, source_id, m, spec, &pkg_loc).await?;
+            let root = Location::Local(dir);
+            let rel = m.entry.trim();
+            let entry = resolve_in(&root, rel)?;
+            let clean: Vec<&str> = rel.split('/').filter(|s| !s.is_empty() && *s != ".").collect();
+            Ok(ModuleFiles { root, entry_name: encode_path(&clean.join("/")), entry })
         }
     }
 }
@@ -188,10 +222,10 @@ async fn serve(app: &AppHandle, req: &Request<Vec<u8>>) -> Served {
         _ => return Err(not_found("not a module file")),
     };
     let st = state(app);
-    let (module, base) = st.module_and_base(&crate::module::key(&sid, &mid)).ok_or_else(|| not_found("no such module"))?;
-    let entry = module.entry_location(Some(&base)).map_err(|e| not_found(&e.to_string()))?;
-    let (dir, _) = entry_parts(&entry).map_err(|e| not_found(&e.to_string()))?;
-    let file = resolve_in(&dir, &rel).map_err(|e| (StatusCode::FORBIDDEN, e.to_string()))?;
+    let key = crate::module::key(&sid, &mid);
+    let (module, base) = st.module_and_base(&key).ok_or_else(|| not_found("no such module"))?;
+    let files = module_files(app, &key, &sid, &module, &base).await.map_err(|e| not_found(&e.to_string()))?;
+    let file = resolve_in(&files.root, &rel).map_err(|e| (StatusCode::FORBIDDEN, e.to_string()))?;
     let name = rel.rsplit('/').next().unwrap_or_default();
     let builder = Response::builder()
         .header(header::CONTENT_TYPE, mime(name))

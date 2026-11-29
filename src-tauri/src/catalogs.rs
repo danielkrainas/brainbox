@@ -231,6 +231,7 @@ pub async fn refresh(app: &AppHandle, only: Option<&str>) {
 /// notify the UI.
 pub fn changed(app: &AppHandle) {
     snapshot_assignments(app);
+    crate::packages::prefetch_assigned(app);
     let _ = app.emit("catalog://changed", ());
 }
 

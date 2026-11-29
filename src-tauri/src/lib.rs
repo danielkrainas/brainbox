@@ -9,6 +9,7 @@ mod download;
 mod location;
 mod module;
 mod news;
+mod packages;
 mod profiles;
 mod progress;
 mod quiz;
@@ -613,13 +614,12 @@ fn check_can_open(app: &AppHandle, id: &str) -> Result<()> {
     }
 }
 
-/// A module of a loaded catalog, its entry, and its source id.
-fn open_module(app: &AppHandle, id: &str) -> Result<(module::Module, location::Location, location::Location, String)> {
+/// A module of a loaded catalog, the catalog's location, and its source id.
+fn open_module(app: &AppHandle, id: &str) -> Result<(module::Module, location::Location, String)> {
     let st = state(app);
     let (m, base) = st.module_and_base(id).ok_or_else(|| Error::msg("This module isn't available right now. Its catalog may be offline or turned off."))?;
-    let entry = m.entry_location(Some(&base))?;
     let source_id = util::split_key(id).map(|(s, _)| s.to_string()).unwrap_or_default();
-    Ok((m, base, entry, source_id))
+    Ok((m, base, source_id))
 }
 
 async fn load_quiz(app: &AppHandle, entry: &location::Location) -> Result<quiz::Quiz> {
@@ -633,10 +633,10 @@ async fn load_quiz(app: &AppHandle, entry: &location::Location) -> Result<quiz::
 async fn load_module(app: AppHandle, id: String) -> Result<ModuleContent> {
     selfupdate::require_current(&app)?;
     check_can_open(&app, &id)?;
-    let (m, base_loc, entry, source_id) = open_module(&app, &id)?;
+    let (m, base_loc, source_id) = open_module(&app, &id)?;
     let view = module::ModuleView::from_module(&m, Some(&base_loc), &source_id);
     let base = content::module_base(&source_id, &m.id);
-    let (_, name) = content::entry_parts(&entry)?;
+    let content::ModuleFiles { entry, entry_name: name, .. } = content::module_files(&app, &id, &source_id, &m, &base_loc).await?;
     let src = match (m.kind, &entry) {
         (module::ModuleKind::External, _) | (module::ModuleKind::Video, location::Location::Remote(_)) => entry.display(),
         _ => format!("{base}{name}"),
@@ -661,10 +661,11 @@ async fn load_module(app: AppHandle, id: String) -> Result<ModuleContent> {
 #[tauri::command]
 async fn submit_quiz(app: AppHandle, id: String, responses: HashMap<String, serde_json::Value>) -> Result<quiz::QuizResult> {
     check_can_open(&app, &id)?;
-    let (m, _, entry, _) = open_module(&app, &id)?;
+    let (m, base, source_id) = open_module(&app, &id)?;
     if m.kind != module::ModuleKind::Quiz {
         return Err(Error::msg("This module isn't a quiz."));
     }
+    let entry = content::module_files(&app, &id, &source_id, &m, &base).await?.entry;
     let result = load_quiz(&app, &entry).await?.score(&responses);
     record(&app, &id, &m, progress::Report::Finished { score: Some(result.score) })?;
     Ok(result)
@@ -689,7 +690,7 @@ fn record(app: &AppHandle, id: &str, m: &module::Module, report: progress::Repor
 #[tauri::command]
 fn record_progress(app: AppHandle, id: String, report: progress::Report) -> Result<Option<progress::ModuleProgress>> {
     check_can_open(&app, &id)?;
-    let (m, _, _, _) = open_module(&app, &id)?;
+    let (m, _, _) = open_module(&app, &id)?;
     record(&app, &id, &m, report)
 }
 

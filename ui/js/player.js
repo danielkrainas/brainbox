@@ -7,7 +7,7 @@
 
 import { icon } from './icons.js';
 import { S, progressOf } from './store.js';
-import { esc } from './util.js';
+import { esc, bytes } from './util.js';
 import { typeChip } from './modules.js';
 
 const T = window.__TAURI__;
@@ -15,7 +15,13 @@ const T = window.__TAURI__;
 export function playerScreen() {
   const p = S.player;
   if (!p.content) {
-    return `<div class="player"><header class="pl-bar">${backButton()}</header><div class="scr-center"><span class="spinner"></span></div></div>`;
+    // A packaged module downloading for the first time: { done, total }.
+    const d = p.download;
+    const pct = d?.total ? Math.min(100, Math.round((d.done / d.total) * 100)) : null;
+    const dl = d ? `<div class="pl-download"><div class="t">Getting this module ready…</div>
+      ${pct !== null ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}
+      <div class="s">${bytes(d.done)}${d.total ? ` of ${bytes(d.total)}` : ''}</div></div>` : '';
+    return `<div class="player"><header class="pl-bar">${backButton()}</header><div class="scr-center">${dl || '<span class="spinner"></span>'}</div></div>`;
   }
   const m = p.content.module;
   return `<div class="player player-${esc(m.type)}" tabindex="-1">

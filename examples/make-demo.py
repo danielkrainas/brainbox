@@ -20,7 +20,9 @@ left out. Everything uses *relative* paths, so a folder works straight from
 disk or uploaded to any static host as-is. Standard library only.
 """
 
+import hashlib
 import json
+import zipfile
 import shutil
 import subprocess
 from pathlib import Path
@@ -247,7 +249,8 @@ def art(root, mid, title, hue, glyph):
 
 def build(root, meta, modules, courses=()):
     """Modules with a "_course" id go into that course (in list order); the
-    rest stay top-level."""
+    rest stay top-level. A module with "_package" has its "_files" zipped
+    into that file (paths inside the zip) and gets a "package" entry."""
     if root.exists():
         shutil.rmtree(root)
     root.mkdir(parents=True)
@@ -256,6 +259,16 @@ def build(root, meta, modules, courses=()):
     for m in modules:
         m = dict(m)
         files = m.pop("_files", {})
+        package = m.pop("_package", None)
+        if package:
+            zp = root / package
+            zp.parent.mkdir(parents=True, exist_ok=True)
+            with zipfile.ZipFile(zp, "w", zipfile.ZIP_DEFLATED) as z:
+                for rel, text in files.items():
+                    z.writestr(rel, text)
+            data = zp.read_bytes()
+            m["package"] = {"url": package, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+            files = {}
         for rel, text in files.items():
             write(root, rel, text)
         video = m.pop("_video", None)
@@ -336,11 +349,12 @@ STARTER_MODULES = [
         "_video": "media/count-along.mp4", "_art": (45, "count"),
     },
     {
-        "id": "shape-sorter", "title": "Shape sorter", "type": "html", "entry": "interactive/shapes/index.html",
-        "description": "Find each shape. An interactive module that reports its score to Brainbox.",
+        "id": "shape-sorter", "title": "Shape sorter", "type": "html", "entry": "index.html",
+        "description": "Find each shape. An interactive module that reports its score to Brainbox, shipped as a zip package.",
         "subject": "Math", "ages": "4-6", "estimatedMinutes": 3, "tags": ["shapes", "interactive"],
         "completion": {"mode": "score", "pass": 0.5},
-        "_files": {"interactive/shapes/index.html": SHAPES_HTML}, "_art": (280, "shapes"),
+        "_package": "packages/shape-sorter.zip",
+        "_files": {"index.html": SHAPES_HTML}, "_art": (280, "shapes"),
     },
     {
         "id": "fractions-wiki", "_course": "fractions", "title": "Fractions on Wikipedia", "type": "external", "entry": "https://en.wikipedia.org/wiki/Fraction",

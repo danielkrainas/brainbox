@@ -527,6 +527,11 @@ body[data-mode="screen"] .shell,
 body[data-mode="screen"] .search,
 body[data-mode="screen"] .nav-arrows { display: none; }
 .scr-center { min-height: 100%; display: grid; place-items: center; padding: 40px 24px; }
+.pl-download { width: min(360px, 80vw); text-align: center; }
+.pl-download .t { font-weight: 600; margin-bottom: 12px; }
+.pl-download .bar { height: 6px; border-radius: 3px; background: var(--surface-2, rgba(255,255,255,.08)); overflow: hidden; }
+.pl-download .bar i { display: block; height: 100%; background: var(--accent); transition: width .2s; }
+.pl-download .s { margin-top: 8px; font-size: 12px; color: var(--text-faint); }
 
 /* Forms */
 .form { display: flex; flex-direction: column; gap: 14px; }

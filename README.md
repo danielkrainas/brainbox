@@ -205,7 +205,7 @@ Each module needs these fields:
 | `id` | Letters, digits, `-`, `_` and `.`. Unique within the catalog. |
 | `title` | Shown on cards and in the player. |
 | `type` | `article`, `video`, `quiz`, `html` or `external`. |
-| `entry` | The content file or URL. Relative to the catalog. |
+| `entry` | The content file or URL. Relative to the catalog, or with a `package`, a path inside the zip. |
 
 The rest are optional:
 
@@ -218,6 +218,31 @@ The rest are optional:
 | `featured` | Reserved for highlighting a module; the UI doesn't use it yet. |
 | `version` | A content revision, recorded with progress. Free text. |
 | `completion` | How the module counts as done (below). |
+| `package` | The module's files as one zip (below). |
+
+### Packages
+
+A module can ship as one zip instead of loose files. This suits HTML modules
+with lots of assets, and modules that should work offline:
+
+```json
+{ "id": "shape-sorter", "type": "html", "entry": "index.html",
+  "package": { "url": "packages/shape-sorter.zip", "sha256": "…", "size": 1319 } }
+```
+
+- **Format:** `"package": "shape-sorter.zip"` is short for `{ "url": … }`. The
+  `url` is relative to the catalog. `entry` is a path inside the zip, and the
+  module's files are served from the zip's top level.
+- **Checks:** `sha256` (optional, recommended) is checked after downloading, and
+  a mismatch is refused. `size` is only for showing progress.
+- **Downloading:** Brainbox downloads the zip once, resuming it if interrupted,
+  and unpacks it into its cache. After that the module works offline. Packages of
+  assigned modules download in the background as soon as they're assigned, and
+  opening a module that isn't ready yet shows the download's progress.
+- **Updating:** a new `sha256`, or a new `version` when there's no `sha256`,
+  makes Brainbox fetch the zip again. Reusing a URL with neither changed keeps
+  the old copy. Old copies are deleted once the new one is unpacked.
+- **Not for `external` modules.**
 
 ### Completion
 
@@ -569,6 +594,7 @@ src-tauri/src/
   settings.rs     app settings
   location.rs     URL / local path handling, relative resolution
   download.rs     resumable, verified downloads and safe zip extraction
+  packages.rs     zip module packages: download, verify, unpack, prefetch
   selfupdate.rs   self-update from version.json (optionally signed)
   news.rs         RSS/Atom parsing
   support.rs      log file, diagnostics report

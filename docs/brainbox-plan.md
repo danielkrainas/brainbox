@@ -18,6 +18,7 @@ patterns. Update it as slices land.
 | — | Docs pass: README, DESIGN.md, tools/*.py, release workflow artefact names | **done** |
 | 8 | Courses: ordered groups of modules in a catalog; course pages, assign a course, students' work grouped by course | **done** |
 | 9 | Follow-the-course assignments: assigning a course follows it, and modules added later get assigned | **done** |
+| 10 | Zip module packages: `package` on a module, downloaded once, verified, unpacked and served offline; assigned packages prefetched | **done** |
 
 ## Local data (app data dir, `dev.brainbox.app`)
 

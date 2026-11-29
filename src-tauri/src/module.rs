@@ -16,7 +16,9 @@
 //! }
 //! ```
 //!
-//! Relative URLs (entry, icon, banner) resolve against the catalog.
+//! Relative URLs (entry, icon, banner, package) resolve against the catalog.
+//! A module with a `package` (a zip, see `packages`) has its `entry` inside
+//! the zip instead.
 
 use serde::{Deserialize, Serialize};
 
@@ -68,8 +70,12 @@ pub struct Module {
     pub title: String,
     #[serde(rename = "type")]
     pub kind: ModuleKind,
-    /// The content: a file/URL for every type (relative to the catalog).
+    /// The content: a file/URL for every type (relative to the catalog), or
+    /// a path inside `package`.
     pub entry: String,
+    /// The module's files as one zip; see `packages`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package: Option<crate::packages::Package>,
     /// Content revision, recorded with progress so a parent can tell an
     /// attempt at an older version apart. Free text.
     #[serde(default)]
@@ -135,6 +141,15 @@ impl Module {
         if self.entry.trim().is_empty() {
             return Err(Error::msg(format!("{what} has no entry")));
         }
+        if let Some(p) = &self.package {
+            p.validate(&what)?;
+            if self.kind == ModuleKind::External {
+                return Err(Error::msg(format!("{what}: an external module can't have a package")));
+            }
+            if !crate::packages::check_inner_path(self.entry.trim()) {
+                return Err(Error::msg(format!("{what}: with a package, \"entry\" must be a path inside the zip")));
+            }
+        }
         let c = self.completion();
         let ok = match c.mode {
             CompletionMode::View => matches!(self.kind, ModuleKind::Article | ModuleKind::Video),
@@ -153,7 +168,13 @@ impl Module {
         Ok(())
     }
 
-    /// The entry as a location. `external` modules must be web pages.
+    /// Where the package zip is, for a module that has one.
+    pub fn package_location(&self, base: Option<&Location>) -> Option<Result<Location>> {
+        self.package.as_ref().map(|p| Location::parse(p.url.trim(), base))
+    }
+
+    /// The entry as a location (for modules without a package). `external`
+    /// modules must be web pages.
     pub fn entry_location(&self, base: Option<&Location>) -> Result<Location> {
         let loc = Location::parse(self.entry.trim(), base)?;
         if self.kind == ModuleKind::External && !matches!(loc, Location::Remote(_)) {
@@ -174,7 +195,11 @@ pub struct ModuleView {
     pub title: String,
     #[serde(rename = "type")]
     pub kind: ModuleKind,
+    /// The entry's location, or for a packaged module its path in the zip.
     pub entry: Option<String>,
+    /// The package zip's location, for a packaged module.
+    pub package: Option<String>,
+    pub package_size: Option<u64>,
     /// Why the entry can't be used, if it can't.
     pub entry_error: Option<String>,
     pub version: String,
@@ -195,7 +220,11 @@ pub struct ModuleView {
 
 impl ModuleView {
     pub fn from_module(m: &Module, base: Option<&Location>, source_id: &str) -> Self {
-        let entry = m.entry_location(base);
+        let (entry, package) = match m.package_location(base) {
+            Some(Ok(p)) => (Ok(Location::Local(m.entry.trim().into())), Some(p.display())),
+            Some(Err(e)) => (Err(e), None),
+            None => (m.entry_location(base), None),
+        };
         ModuleView {
             id: key(source_id, &m.id),
             source_id: source_id.to_string(),
@@ -204,6 +233,8 @@ impl ModuleView {
             kind: m.kind,
             entry_error: entry.as_ref().err().map(|e| e.to_string()),
             entry: entry.ok().map(|l| l.display()),
+            package,
+            package_size: m.package.as_ref().and_then(|p| p.size),
             version: m.version.clone(),
             description: m.description.clone(),
             subject: m.subject.clone().filter(|s| !s.trim().is_empty()),

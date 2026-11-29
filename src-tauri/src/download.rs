@@ -1,6 +1,6 @@
 //! Downloading and unpacking files: resumable, hashed downloads and safe
-//! zip extraction. Used by the self-updater (and available for whole-module
-//! offline bundles later).
+//! zip extraction. Used by the self-updater and by module packages
+//! (`packages`).
 
 use std::fs::File;
 use std::io::BufReader;

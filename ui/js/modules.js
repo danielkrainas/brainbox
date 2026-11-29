@@ -4,7 +4,7 @@
 
 import { icon } from './icons.js';
 import { S, sources, source, multi, modules, catalogModule, assignedTo, courses, catalogCourse, courseModules, courseStatus, isFollowing } from './store.js';
-import { esc, ago } from './util.js';
+import { esc, ago, bytes } from './util.js';
 import { art, sourceIcon } from './views.js';
 import { avatar } from './people.js';
 
@@ -253,7 +253,8 @@ export function modulePage(id) {
           ${kv('Module id', `<code class="selectable">${esc(m.moduleId)}</code>`)}
           ${src?.fetchedAt ? kv('Catalog synced', esc(ago(src.fetchedAt))) : ''}
         </div>
-        ${m.entry ? `<div class="side-card entry-card"><div class="k">Entry</div><code class="selectable">${esc(m.entry.startsWith('data:') ? '(inline)' : m.entry)}</code></div>` : ''}
+        ${m.package ? `<div class="side-card entry-card"><div class="k">Package${m.packageSize ? ` · ${esc(bytes(m.packageSize))}` : ''}</div><code class="selectable">${esc(m.package)}</code></div>` : ''}
+        ${m.entry ? `<div class="side-card entry-card"><div class="k">${m.package ? 'Entry in package' : 'Entry'}</div><code class="selectable">${esc(m.entry.startsWith('data:') ? '(inline)' : m.entry)}</code></div>` : ''}
       </aside>
     </div>`;
 }

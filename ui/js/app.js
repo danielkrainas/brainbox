@@ -1161,6 +1161,11 @@ listen('progress://changed', async () => {
   PL.refreshStatus();
   scheduleRender();
 });
+listen('package://progress', ({ payload: p }) => {
+  if (S.player?.id !== p.id || S.player.content) return;
+  S.player = { ...S.player, download: { done: p.done, total: p.total } };
+  scheduleRender();
+});
 listen('assignments://changed', async () => {
   S.assignments = await invoke('get_assignments');
   S.follows = await invoke('get_follows');

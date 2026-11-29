@@ -107,6 +107,7 @@ impl AppState {
         *store = next;
         drop(store);
         let _ = app.emit("assignments://changed", ());
+        crate::packages::prefetch_assigned(app);
         Ok(out)
     }
 

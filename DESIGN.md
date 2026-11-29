@@ -79,6 +79,11 @@ publish: a parent, a tutor, a co-op or a curriculum author.
   scheme. Each module is confined to the folder its entry is in.
   - **Local files** support Range requests.
   - **Remote files** are network-first, with a per-file offline copy.
+  - **Packages:** a module can instead ship as one zip (`package`). It's
+    downloaded once (resumable, optional sha256), unpacked with zip-slip
+    protection into the cache, and served from there, confined to the zip's top
+    level. Assigned modules' packages are fetched in the background, so they
+    work offline.
 - **Articles:** Markdown is rendered with pulldown-cmark, and all article HTML is
   sanitised with ammonia before it enters the app's page.
 - **Quizzes:** the player gets questions without answers, and the backend scores a
