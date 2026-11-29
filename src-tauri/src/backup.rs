@@ -155,6 +155,13 @@ impl Backup {
                 a.id = key(new, &a.module_id);
             }
         }
+        for f in assignments.follows.values_mut().flatten() {
+            if let Some(new) = ids.get(&f.source_id) {
+                f.source_id = new.clone();
+                f.id = key(new, &f.course_id);
+            }
+            f.seen = f.seen.iter().map(|k| remap(k)).collect();
+        }
         let progress = self
             .progress
             .iter()
@@ -194,6 +201,7 @@ mod tests {
                 course: None,
             }],
         );
+        assignments.follow(&kid, crate::assignments::Follow::new(catalog_id, "co", "Course", url, vec![key(catalog_id, "m1")]));
         let mut progress = BTreeMap::new();
         let mut p = StudentProgress::default();
         let m = crate::catalog::parse(br#"{"modules":[{"id":"m1","title":"M1","type":"article","entry":"a.md"}]}"#).unwrap().modules.remove(0);
@@ -226,6 +234,8 @@ mod tests {
         assert_eq!((a.source_id.as_str(), a.id.clone()), (local_id.as_str(), key(&local_id, "m1")));
         let p = progress.values().next().unwrap();
         assert!(p.modules.contains_key(&key(&local_id, "m1")));
+        let f = assignments.follows.values().next().unwrap()[0].clone();
+        assert_eq!((f.source_id.as_str(), f.id.clone(), f.seen), (local_id.as_str(), key(&local_id, "co"), vec![key(&local_id, "m1")]));
     }
 
     #[test]

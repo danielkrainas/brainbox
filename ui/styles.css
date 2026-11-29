@@ -692,6 +692,9 @@ body[data-mode="screen"] .nav-arrows { display: none; }
 .set-group h2 .ic { width: 16px; height: 16px; vertical-align: -2px; color: hsl(28 80% 62%); }
 .set-group h2 a:hover { color: var(--accent-hover); }
 .set-group h2 .h-sub { margin-left: 8px; font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--text-faint); }
+.set-group h2.has-act { display: flex; align-items: center; gap: 6px; }
+.set-group h2.has-act .h-sub { flex: 1; }
+.set-group h2 .btn { text-transform: none; letter-spacing: 0; }
 
 /* Student home: a course block */
 .stu-course { margin-bottom: 28px; }

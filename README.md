@@ -88,7 +88,8 @@ or **Back** returns to the list. Students only see what's assigned to them.
   unassign modules. This page also has the admin password and the inactivity lock
   (1–240 minutes, default 10).
 - **Modules:** browse every catalog's courses and modules, filtered by type or
-  subject. Open a course to **Assign course**, which assigns all of its modules,
+  subject. Open a course to **Assign course**, which assigns all of its modules and
+  any added later,
   or open a module to **Assign** or **Preview** it. Previews are never recorded
   as progress.
 - **News:** only when the config has an RSS/Atom feed.
@@ -169,8 +170,10 @@ Pages, S3 or a NAS share, or used straight from disk.
 ### Courses
 
 A course is an ordered list of modules: read this, watch that, then take the quiz.
-Its modules are written inside it, in order. Top-level `modules` are ones that
-aren't in a course, and a catalog can have both, or only one or the other.
+Its modules are written inside it, in order, either in full or as the id of a
+top-level module (`"modules": ["plants-drink", { "id": "water-cycle", … }]`).
+Top-level `modules` that no course lists are standalone, and a catalog can have
+courses, standalone modules or both.
 
 - **One course per module:** a module belongs to at most one course.
 - **Ids are unique across the whole catalog,** whether a module is in a course or
@@ -182,13 +185,16 @@ aren't in a course, and a catalog can have both, or only one or the other.
 |---|---|
 | `id` | Required. Letters, digits, `-`, `_` and `.`. Unique among the catalog's courses. |
 | `title` | Required. |
-| `modules` | The course's modules, in order, in the same format as top-level modules. |
+| `modules` | The course's modules, in order: each one in the same format as top-level modules, or the id of a top-level module. |
 | `description`, `subject`, `ages`, `tags`, `author` | Optional. Shown on the course page. |
 | `icon`, `banner` | Optional artwork. Without it, Brainbox generates art. |
 
-**Assigning a course** assigns every module it has at the time. If the publisher
-adds a module later, assign the course again to pick it up. Unassigning a course
-removes all of its modules from that student.
+**Assigning a course** makes the student *follow* it: they get every module it
+has now, and when the publisher adds a module later it's assigned to them the
+next time the catalog refreshes. A module you unassign by hand stays
+unassigned. **Stop following** on the student's page keeps what's assigned but
+adds nothing new; unassigning the course on its page removes all of its modules
+from that student.
 
 ### Modules
 

@@ -45,7 +45,8 @@ publish: a parent, a tutor, a co-op or a curriculum author.
   Relative URLs resolve against the catalog's own location, so a folder can be
   hosted anywhere or used from disk.
 - **Course:** `{ id, title, description, subject, ages, icon, banner, modules[] }`.
-  It's an ordered group of modules, and the modules are written inside it.
+  It's an ordered group of modules. Each is written inside it, or listed by the
+  id of a top-level module.
   - **Membership:** a module belongs to at most one course. Top-level `modules[]`
     are the ones not in a course.
   - **Ids:** module ids are unique across the whole catalog, so a module's key
@@ -53,9 +54,12 @@ publish: a parent, a tutor, a co-op or a curriculum author.
     progress.
   - **Parsing:** everything is flattened into one module list, and each module
     remembers its course.
-  - **Assigning:** a course is assigned as all of its modules. A course is done
-    when every module is done. There's no separate course record in
-    assignments or progress.
+  - **Assigning:** a course is assigned as all of its modules, and the student
+    *follows* it. A follow remembers which of the course's modules it has seen;
+    after each catalog refresh, modules it hasn't seen are assigned. A module
+    unassigned by hand stays seen, so it isn't re-added.
+  - **Done:** a course is done when every module is done. Progress has no
+    course record.
 - **Module:** `{ id, title, type, entry, subject, ages, tags, estimatedMinutes, completion, … }`.
   - **`type`** is `article`, `video`, `quiz`, `html` or `external`, and each module
     has a single `entry`.
@@ -91,7 +95,7 @@ publish: a parent, a tutor, a co-op or a curriculum author.
 | File | Contents |
 |---|---|
 | `profiles.json` | admin hash, students, profile settings |
-| `assignments.json` | per-student assignments, with a title/type snapshot so lists still read correctly when a catalog is offline |
+| `assignments.json` | per-student assignments, with a title/type/course snapshot so lists still read correctly when a catalog is offline; followed courses |
 | `progress/<id>.json` | per-module progress, plus an event log capped at 5,000 events |
 | `sources.json`, `cache/` | followed catalogs, offline copies of catalogs and module files |
 | `settings.json` | app settings, including the progress-sharing endpoint |

@@ -2,7 +2,7 @@
 // home, and the admin "Family" page. Pure render functions like views.js.
 
 import { icon } from './icons.js';
-import { S, assignmentsOf, catalogModule, catalogCourse, groupByCourse, source, unavailableReason, multi, progressOf } from './store.js';
+import { S, isFollowing, assignmentsOf, catalogModule, catalogCourse, groupByCourse, source, unavailableReason, multi, progressOf } from './store.js';
 import { esc, hashHue, initials, ago } from './util.js';
 import { art } from './views.js';
 import { TYPES, typeChip, typeIcon } from './modules.js';
@@ -265,7 +265,11 @@ function assignmentGroups(studentId, list) {
     const c = catalogCourse(g.id);
     const title = c ? `<a href="#/course/${encodeURIComponent(g.id)}">${esc(g.title)}</a>` : esc(g.title);
     const partial = c && c.modules.length > g.items.length ? ` · ${g.items.length} of ${c.modules.length} modules assigned` : '';
-    return `<section class="set-group"><h2>${icon('layers')} ${title} <span class="h-sub">${g.items.filter(done).length} of ${g.items.length} done${partial}</span></h2>
+    const following = isFollowing(studentId, g.id);
+    const follow = following
+      ? ` · following, new modules are added automatically</span><button class="btn sm ghost" data-action="unfollow-course" data-sid="${esc(studentId)}" data-cid="${esc(g.id)}">Stop following</button>`
+      : '</span>';
+    return `<section class="set-group"><h2${following ? ' class="has-act"' : ''}>${icon('layers')} ${title} <span class="h-sub">${g.items.filter(done).length} of ${g.items.length} done${partial}${follow}</h2>
       ${g.items.map((a) => assignmentRow(studentId, a)).join('')}</section>`;
   });
   if (loose.length) groups.push(`<section class="set-group"><h2>${courses.length ? 'Other modules' : 'Assigned modules'}</h2>${loose.map((a) => assignmentRow(studentId, a)).join('')}</section>`);

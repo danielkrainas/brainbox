@@ -143,6 +143,35 @@ impl AppState {
         Some((m, cs.location.clone()))
     }
 
+    /// A course by key (`<sourceId>:<courseId>`) from an enabled catalog:
+    /// its source id, the course, its modules in order and the catalog URL.
+    pub fn find_course(&self, key: &str) -> Option<(String, crate::catalog::Course, Vec<Module>, String)> {
+        let (source_id, course_id) = split_key(key)?;
+        let cats = self.catalogs.read().unwrap();
+        let cat = cats.get(source_id)?.catalog.as_ref()?;
+        let c = cat.courses.iter().find(|c| c.id == course_id)?.clone();
+        let ms = c.module_ids.iter().filter_map(|id| cat.modules.iter().find(|m| &m.id == id).cloned()).collect();
+        let url = self.sources.lock().unwrap().get(source_id)?.url.clone();
+        Some((source_id.to_string(), c, ms, url))
+    }
+
+    /// Every course of the loaded catalogs, by key.
+    pub fn all_courses(&self) -> std::collections::HashMap<String, crate::assignments::CourseInfo> {
+        let cats = self.catalogs.read().unwrap();
+        cats.iter()
+            .filter_map(|(sid, cs)| Some((sid, cs.catalog.as_ref()?)))
+            .flat_map(|(sid, c)| {
+                c.courses.iter().map(move |co| {
+                    let info = crate::assignments::CourseInfo {
+                        title: co.title.clone(),
+                        modules: co.module_ids.iter().map(|m| crate::module::key(sid, m)).collect(),
+                    };
+                    (crate::module::key(sid, &co.id), info)
+                })
+            })
+            .collect()
+    }
+
     /// Every module of the loaded catalogs, by key.
     pub fn all_modules(&self) -> std::collections::HashMap<String, Module> {
         let cats = self.catalogs.read().unwrap();

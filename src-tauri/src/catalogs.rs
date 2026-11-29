@@ -234,16 +234,24 @@ pub fn changed(app: &AppHandle) {
     let _ = app.emit("catalog://changed", ());
 }
 
-/// Keep assignment snapshots (title, type, subject) in step with catalogs.
+/// Keep assignments in step with catalogs: refresh snapshots (title, type,
+/// subject, course) and assign new modules of followed courses.
 fn snapshot_assignments(app: &AppHandle) {
     let st = state(app);
     let modules = st.all_modules();
-    let stale = st.assignments.lock().unwrap().clone().refresh_snapshots(&modules);
+    let courses = st.all_courses();
+    let sync = |a: &mut crate::assignments::Assignments| {
+        let snap = a.refresh_snapshots(&modules);
+        let (added, follows) = a.sync_follows(&courses, &modules);
+        (snap || follows, added)
+    };
+    let (stale, _) = sync(&mut st.assignments.lock().unwrap().clone());
     if stale {
-        let _ = st.update_assignments(app, |a| {
-            a.refresh_snapshots(&modules);
-            Ok(())
-        });
+        match st.update_assignments(app, |a| Ok(sync(a))) {
+            Ok((_, added)) if added > 0 => log::info!("assignments: {added} new module(s) from followed courses"),
+            Ok(_) => {}
+            Err(e) => log::warn!("assignments: couldn't save after a catalog change: {e}"),
+        }
     }
 }
 

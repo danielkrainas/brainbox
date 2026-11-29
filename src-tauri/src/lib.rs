@@ -29,7 +29,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, RunEvent};
 use tauri_plugin_opener::OpenerExt;
 
-use assignments::{Assignment, Assignments};
+use assignments::{Assignment, Assignments, Follow};
 use catalogs::{AddRequest, CatalogView, Preview};
 use error::{Error, Result};
 use settings::Settings;
@@ -376,6 +376,61 @@ fn assign_modules(app: AppHandle, student_ids: Vec<String>, module_ids: Vec<Stri
         })
         .collect::<Result<Vec<_>>>()?;
     st.update_assignments(&app, |a| Ok(student_ids.iter().map(|s| a.assign(s, items.clone())).sum()))
+}
+
+/// The courses the signed-in user may see followed, like
+/// [`get_assignments`]. Doesn't count as admin activity.
+#[tauri::command]
+fn get_follows(app: AppHandle) -> std::collections::BTreeMap<String, Vec<Follow>> {
+    let st = state(&app);
+    let timeout = lock_timeout(&st);
+    let mut session = st.session.lock().unwrap();
+    session.expire_if_idle(timeout);
+    let all = st.assignments.lock().unwrap();
+    match &*session {
+        Session::Admin { .. } => all.follows.clone(),
+        Session::Student { id } => [(id.clone(), all.follows_of(id).to_vec())].into_iter().collect(),
+        Session::None => Default::default(),
+    }
+}
+
+/// Have students follow a course: assign all its modules now, and new ones
+/// as its catalog adds them. Returns how many assignments were new.
+#[tauri::command]
+fn follow_course(app: AppHandle, student_ids: Vec<String>, course_id: String) -> Result<usize> {
+    let st = state(&app);
+    st.require_admin(&app)?;
+    {
+        let profiles = st.profiles.lock().unwrap();
+        if let Some(bad) = student_ids.iter().find(|id| profiles.student(id).is_none()) {
+            return Err(Error::msg(format!("No student with id {bad}.")));
+        }
+    }
+    let (sid, c, ms, url) = st.find_course(&course_id).ok_or_else(|| Error::msg("That course isn't in your catalogs any more. Refresh and try again."))?;
+    let items: Vec<Assignment> = ms.iter().map(|m| Assignment::new(&sid, m, &url)).collect();
+    let seen: Vec<String> = items.iter().map(|a| a.id.clone()).collect();
+    st.update_assignments(&app, |a| {
+        Ok(student_ids
+            .iter()
+            .map(|s| {
+                a.follow(s, Follow::new(&sid, &c.id, &c.title, &url, seen.clone()));
+                a.assign(s, items.clone())
+            })
+            .sum())
+    })
+}
+
+/// Stop students following a course. Its modules stay assigned.
+#[tauri::command]
+fn unfollow_course(app: AppHandle, student_ids: Vec<String>, course_id: String) -> Result<()> {
+    let st = state(&app);
+    st.require_admin(&app)?;
+    st.update_assignments(&app, |a| {
+        for s in &student_ids {
+            a.unfollow(s, &course_id);
+        }
+        Ok(())
+    })
 }
 
 #[tauri::command]
@@ -1061,6 +1116,9 @@ pub fn run() {
             get_assignments,
             assign_modules,
             unassign_modules,
+            get_follows,
+            follow_course,
+            unfollow_course,
             load_module,
             submit_quiz,
             record_progress,

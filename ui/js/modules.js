@@ -3,7 +3,7 @@
 // Pure render functions.
 
 import { icon } from './icons.js';
-import { S, sources, source, multi, modules, catalogModule, assignedTo, courses, catalogCourse, courseModules, courseStatus } from './store.js';
+import { S, sources, source, multi, modules, catalogModule, assignedTo, courses, catalogCourse, courseModules, courseStatus, isFollowing } from './store.js';
 import { esc, ago } from './util.js';
 import { art, sourceIcon } from './views.js';
 import { avatar } from './people.js';
@@ -68,11 +68,12 @@ function courseMeta(c) {
   return [plural(c.modules.length, 'module'), c.subject, c.ages && `Ages ${c.ages}`, mins && `about ${mins} min`].filter(Boolean).map(esc).join(' · ');
 }
 
-/** Students with every module of a course, and with some of it. */
+/** Students who follow a course (`full`), and who only have some or all
+ *  of its modules (`part`). */
 function courseStudents(c) {
   const all = S.profiles?.students || [];
-  const st = all.map((s) => ({ s, ...courseStatus(s.id, c) }));
-  return { full: st.filter((x) => x.total && x.assigned === x.total), part: st.filter((x) => x.assigned && x.assigned < x.total) };
+  const st = all.map((s) => ({ s, following: isFollowing(s.id, c.id), ...courseStatus(s.id, c) }));
+  return { full: st.filter((x) => x.following), part: st.filter((x) => !x.following && x.assigned) };
 }
 
 export function courseCard(c) {
@@ -299,7 +300,7 @@ export function coursePage(id) {
       <aside>
         <div class="side-card assigned-card"><div class="k">Assigned to</div>
           ${full.length || part.length
-            ? who(full, (x) => `${x.done} of ${x.total} done`) + who(part, (x) => `${x.assigned} of ${x.total} assigned`)
+            ? who(full, (x) => `${x.done} of ${x.total} done`) + who(part, (x) => `${x.assigned} of ${x.total} assigned, not following`)
             : '<p class="muted">No one yet.</p>'}
         </div>
         <div class="side-card">

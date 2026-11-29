@@ -1,5 +1,5 @@
 import { icon } from './icons.js';
-import { S, isAdmin, assignedTo, assignmentsOf, modules as allModules, catalogModule, catalogCourse, courseModules, courseStatus, courses as allCourses, sources, source, multi } from './store.js';
+import { S, isAdmin, assignedTo, assignmentsOf, modules as allModules, catalogModule, catalogCourse, courseModules, courseStatus, isFollowing, courses as allCourses, sources, source, multi } from './store.js';
 import * as V from './views.js';
 import * as P from './people.js';
 import * as M from './modules.js';
@@ -455,6 +455,7 @@ async function loadSession() {
   S.profiles = v.profiles;
   S.session = v.session;
   S.assignments = await invoke('get_assignments');
+  S.follows = await invoke('get_follows');
   S.progress = await invoke('get_progress');
   if (wasAdmin && !isAdmin()) closeOverlay?.();
   if (S.player && (S.player.preview ? !isAdmin() : S.session.kind !== 'student')) closePlayer();
@@ -789,9 +790,9 @@ const actions = {
     if (r.added || r.removed) toast({ title: 'Assignments saved', sub: m.title, kind: 'ok', ms: 3000 });
   },
   /**
-   * Assign a whole course: every module in it. Students who have all of it
-   * start checked; unchecking them unassigns the course's modules. Students
-   * with part of it start unchecked, and checking them assigns the rest.
+   * Assign a whole course. Checked students follow it: they get all its
+   * modules now and any the catalog adds later. Unchecking a student stops
+   * the follow and unassigns the course's modules.
    */
   async 'assign-course'({ id }) {
     const c = catalogCourse(id);
@@ -799,13 +800,14 @@ const actions = {
     if (!c || !ids.length) return;
     const students = S.profiles?.students || [];
     const st = Object.fromEntries(students.map((s) => [s.id, courseStatus(s.id, c)]));
-    const before = new Set(students.filter((s) => st[s.id].assigned === st[s.id].total).map((s) => s.id));
+    const before = new Set(students.filter((s) => isFollowing(s.id, c.id)).map((s) => s.id));
     const picked = await checklistModal({
       title: `Assign “${c.title}”`,
-      text: `Choose who should do this course. They get all ${plural(ids.length, 'module')}, in order.`,
+      text: `Choose who should do this course. They get all ${plural(ids.length, 'module')}, in order, and any modules the catalog adds to it later.`,
       groups: [{ items: students.map((s) => {
         const x = st[s.id];
-        const sub = x.assigned === x.total ? `${x.done} of ${x.total} done` : x.assigned ? `Has ${x.assigned} of ${x.total} modules` : s.firstName || '';
+        const sub = before.has(s.id) ? `${x.done} of ${x.total} done`
+          : x.assigned ? `Has ${x.assigned} of ${x.total} modules, won't get new ones` : s.firstName || '';
         return { id: s.id, label: s.alias, sub, lead: P.avatar(s, 'sm'), checked: before.has(s.id) };
       }) }],
       empty: 'Add a student on the Family page first.',
@@ -813,9 +815,17 @@ const actions = {
     if (!picked) return;
     const add = [...picked].filter((sid) => !before.has(sid));
     const remove = [...before].filter((sid) => !picked.has(sid));
-    if (add.length) await call('assign_modules', { studentIds: add, moduleIds: ids });
-    if (remove.length) await call('unassign_modules', { studentIds: remove, moduleIds: ids });
+    if (add.length) await call('follow_course', { studentIds: add, courseId: c.id });
+    if (remove.length) {
+      await call('unfollow_course', { studentIds: remove, courseId: c.id });
+      await call('unassign_modules', { studentIds: remove, moduleIds: ids });
+    }
     if (add.length || remove.length) toast({ title: 'Assignments saved', sub: c.title, kind: 'ok', ms: 3000 });
+  },
+  /** Student page: stop a student following a course (keeps its modules). */
+  async 'unfollow-course'({ sid, cid }) {
+    await call('unfollow_course', { studentIds: [sid], courseId: cid });
+    toast({ title: 'Stopped following', sub: 'The modules already assigned stay. New ones won’t be added.', kind: 'ok', ms: 3500 });
   },
   /** Student page: choose which modules a student has. */
   async 'assign-student'({ id }) {
@@ -1153,6 +1163,7 @@ listen('progress://changed', async () => {
 });
 listen('assignments://changed', async () => {
   S.assignments = await invoke('get_assignments');
+  S.follows = await invoke('get_follows');
   scheduleRender();
 });
 

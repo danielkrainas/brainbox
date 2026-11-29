@@ -25,6 +25,9 @@ export const S = {
   // studentId -> [{ id, sourceId, moduleId, catalogUrl, assignedAt, title, type, subject, course?: { id, title } }]
   // (all students for an admin, only their own for a student)
   assignments: {},
+  // studentId -> [{ id (`<sourceId>:<courseId>`), sourceId, courseId, catalogUrl, followedAt, title, seen[] }]
+  // Followed courses: their new modules get assigned automatically.
+  follows: {},
   // The module player: { id, preview, content? } (content: load_module's result)
   player: null,
   // studentId -> moduleId -> { status: 'inProgress'|'completed', progress, bestScore, lastScore, attempts, timeSpentSecs, lastOpenedAt, completedAt, ... }
@@ -68,6 +71,9 @@ export const multi = () => !!S.catalog?.multi;
 export const assignmentsOf = (studentId) => [...(S.assignments[studentId] || [])].sort((a, b) => b.assignedAt - a.assignedAt);
 /** A student's progress on a module, or null if they haven't opened it. */
 export const progressOf = (studentId, moduleId) => S.progress[studentId]?.[moduleId] || null;
+
+/** Whether a student follows a course (by course key). */
+export const isFollowing = (studentId, courseId) => !!S.follows[studentId]?.some((f) => f.id === courseId);
 
 /** Ids of the students a module is assigned to. */
 export const assignedTo = (moduleId) => Object.keys(S.assignments).filter((sid) => S.assignments[sid].some((a) => a.id === moduleId));

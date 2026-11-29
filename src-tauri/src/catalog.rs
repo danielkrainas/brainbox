@@ -9,7 +9,9 @@
 //! ```
 //!
 //! A course holds its modules in order; top-level `modules` are ones that
-//! aren't in a course. Module ids are unique across the whole catalog, so a
+//! aren't in a course. A course can also list a top-level module by id
+//! (`"modules": ["plants-drink", { "id": "fractions-intro", … }]`), which
+//! moves it into the course; either way a module is in at most one course. Module ids are unique across the whole catalog, so a
 //! module's key (`<sourceId>:<moduleId>`) doesn't depend on its course.
 //! Parsing flattens everything into [`Catalog::modules`] (each course
 //! module tagged with its course) and keeps the order in
@@ -79,9 +81,10 @@ pub struct Course {
     pub icon: Option<String>,
     #[serde(default)]
     pub banner: Option<String>,
-    /// As written in the catalog; moved into [`Catalog::modules`] by [`parse`].
+    /// As written in the catalog: modules, or ids of top-level modules.
+    /// Moved into [`Catalog::modules`] by [`parse`].
     #[serde(default, skip_serializing)]
-    pub modules: Vec<Module>,
+    pub modules: Vec<serde_json::Value>,
     /// The course's modules, in order (filled in by [`parse`]).
     #[serde(skip_deserializing)]
     pub module_ids: Vec<String>,
@@ -90,18 +93,38 @@ pub struct Course {
 pub fn parse(bytes: &[u8]) -> Result<Catalog> {
     let mut catalog: Catalog = serde_json::from_slice(bytes)?;
     check_ids("course", catalog.courses.iter().map(|c| (c.id.as_str(), c.title.as_str())))?;
-    for c in &mut catalog.courses {
+    // (course index, module id) for modules a course lists by id.
+    let mut refs = Vec::new();
+    for (i, c) in catalog.courses.iter_mut().enumerate() {
         if c.title.trim().is_empty() {
             return Err(Error::msg(format!("course \"{}\" has no title", c.id)));
         }
         let course = CourseRef { id: c.id.clone(), title: c.title.clone() };
-        c.module_ids = c.modules.iter().map(|m| m.id.clone()).collect();
-        for mut m in std::mem::take(&mut c.modules) {
+        for v in std::mem::take(&mut c.modules) {
+            if let serde_json::Value::String(id) = v {
+                c.module_ids.push(id.clone());
+                refs.push((i, id));
+                continue;
+            }
+            let mut m: Module = serde_json::from_value(v).map_err(|e| Error::msg(format!("course \"{}\": {e}", c.id)))?;
             m.course = Some(course.clone());
+            c.module_ids.push(m.id.clone());
             catalog.modules.push(m);
         }
     }
     check_ids("module", catalog.modules.iter().map(|m| (m.id.as_str(), m.title.as_str())))?;
+    for (i, id) in refs {
+        let c = &catalog.courses[i];
+        let m = catalog
+            .modules
+            .iter_mut()
+            .find(|m| m.id == id)
+            .ok_or_else(|| Error::msg(format!("course \"{}\" lists module \"{id}\", which isn't in the catalog", c.id)))?;
+        if let Some(other) = &m.course {
+            return Err(Error::msg(format!("module \"{id}\" is in two courses (\"{}\" and \"{}\")", other.id, c.id)));
+        }
+        m.course = Some(CourseRef { id: c.id.clone(), title: c.title.clone() });
+    }
     for m in &catalog.modules {
         m.validate()?;
     }
@@ -200,6 +223,20 @@ mod tests {
         assert_eq!(c.modules[2].course.as_ref().map(|r| r.title.as_str()), Some("Fractions"));
         let v = CourseView::from_course(&c.courses[0], None, "s1");
         assert_eq!((v.id.as_str(), v.modules.as_slice()), ("s1:fr", ["s1:fr-read".to_string(), "s1:fr-quiz".to_string()].as_slice()));
+    }
+
+    #[test]
+    fn courses_can_list_modules_by_id() {
+        let c = parse(br#"{"modules":[{"id":"a","title":"A","type":"article","entry":"a.md"},{"id":"b","title":"B","type":"article","entry":"b.md"}],
+            "courses":[{"id":"co","title":"Co","modules":["b",{"id":"x","title":"X","type":"quiz","entry":"x.json"},"a"]}]}"#).unwrap();
+        assert_eq!(c.courses[0].module_ids, ["b", "x", "a"]);
+        assert!(c.modules.iter().all(|m| m.course.as_ref().map(|r| r.id.as_str()) == Some("co")));
+
+        let m = r#"{"id":"a","title":"A","type":"article","entry":"a.md"}"#;
+        assert!(parse(br#"{"courses":[{"id":"co","title":"Co","modules":["nope"]}]}"#).is_err(), "unknown id");
+        assert!(parse(format!(r#"{{"modules":[{m}],"courses":[{{"id":"c","title":"C","modules":["a"]}},{{"id":"d","title":"D","modules":["a"]}}]}}"#).as_bytes()).is_err(), "two courses");
+        assert!(parse(format!(r#"{{"courses":[{{"id":"c","title":"C","modules":[{m}]}},{{"id":"d","title":"D","modules":["a"]}}]}}"#).as_bytes()).is_err(), "inline and by id");
+        assert!(parse(br#"{"courses":[{"id":"c","title":"C","modules":[{"id":"a"}]}]}"#).is_err(), "bad inline module");
     }
 
     #[test]

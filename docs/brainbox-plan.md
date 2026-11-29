@@ -17,6 +17,7 @@ patterns. Update it as slices land.
 | 7 | Backup export/restore of the local store; optional anonymous progress events to a configured endpoint | **done** |
 | — | Docs pass: README, DESIGN.md, tools/*.py, release workflow artefact names | **done** |
 | 8 | Courses: ordered groups of modules in a catalog; course pages, assign a course, students' work grouped by course | **done** |
+| 9 | Follow-the-course assignments: assigning a course follows it, and modules added later get assigned | **done** |
 
 ## Local data (app data dir, `dev.brainbox.app`)
 
@@ -98,7 +99,8 @@ a **course**:
 
 How courses are handled (`catalog.rs`):
 
-- **Ids:** course modules are written inline. `catalog::parse` checks module ids
+- **Ids:** course modules are written inline or listed by the id of a top-level
+  module (a module can't be in two courses). `catalog::parse` checks module ids
   for uniqueness across the whole catalog (course and top-level modules together).
 - **Flattening:** parsing moves every course module into `Catalog::modules`,
   tagging it with `Module::course` (`{ id, title }`). It also records the order
@@ -106,11 +108,15 @@ How courses are handled (`catalog.rs`):
   is unchanged.
 - **Assignments** snapshot the module's course, refreshed with the other
   snapshot fields, so grouping survives a catalog going offline.
-- **No course record:** assigning a course assigns its current modules, and
-  course completion is derived (every module done). Progress, sync and backups
-  don't change.
+- **Follows** (`assignments.json` `follows`, slice 9): assigning a course
+  records a `Follow { id, sourceId, courseId, catalogUrl, title, seen[] }` and
+  assigns its modules. `Assignments::sync_follows` runs after every catalog
+  change (with the snapshot refresh) and assigns course modules not in `seen`.
+  Hand-unassigned modules stay in `seen`, so they aren't re-added. Backups
+  remap follows' source ids like assignments.
+- **No course progress record:** course completion is derived (every module
+  done). Progress and sync don't change.
 - **Possible follow-ups:**
-  - "follow the course" assignments that pick up modules added later;
   - optional sequencing, where a module unlocks after the previous one;
   - course-level progress on the dashboard.
 
