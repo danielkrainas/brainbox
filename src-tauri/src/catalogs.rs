@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_opener::OpenerExt;
 
-use crate::catalog;
+use crate::catalog::{self, CourseView};
 use crate::module::ModuleView;
 use crate::error::{Error, Result};
 use crate::util::{now, write_atomic};
@@ -42,6 +42,7 @@ pub struct SourceView {
     offline: bool,
     error: Option<String>,
     module_count: usize,
+    course_count: usize,
     catalog_version: Option<String>,
     fetched_at: Option<u64>,
     last_checked: Option<u64>,
@@ -52,6 +53,8 @@ pub struct SourceView {
 pub struct CatalogView {
     /// Modules of every enabled, loaded source; `id` is `<sourceId>:<moduleId>`.
     modules: Vec<ModuleView>,
+    /// Their courses; `id` is `<sourceId>:<courseId>`.
+    courses: Vec<CourseView>,
     sources: Vec<SourceView>,
     removed_sources: Vec<RemovedSource>,
     /// More than one catalog: show where each module comes from.
@@ -78,6 +81,7 @@ fn source_view(s: &Source, cat: Option<&CatalogState>) -> SourceView {
         offline: cat.is_some_and(|c| c.offline),
         error: cat.and_then(|c| c.error.clone()),
         module_count: c.map_or(0, |c| c.modules.len()),
+        course_count: c.map_or(0, |c| c.courses.len()),
         catalog_version: c.map(|c| c.version.clone()).filter(|v| !v.is_empty()),
         fetched_at: cat.and_then(|c| c.fetched_at).or(s.fetched_at),
         last_checked: s.last_checked,
@@ -87,16 +91,18 @@ fn source_view(s: &Source, cat: Option<&CatalogState>) -> SourceView {
 pub fn catalog_view(st: &AppState) -> CatalogView {
     let list = st.sources.lock().unwrap().clone();
     let cats = st.catalogs.read().unwrap();
-    let mut modules = Vec::new();
+    let (mut modules, mut courses) = (Vec::new(), Vec::new());
     for s in list.sources.iter().filter(|s| s.enabled) {
         if let Some(cs) = cats.get(&s.id) {
             if let Some(c) = &cs.catalog {
                 modules.extend(c.modules.iter().map(|m| ModuleView::from_module(m, Some(&cs.location), &s.id)));
+                courses.extend(c.courses.iter().map(|co| CourseView::from_course(co, Some(&cs.location), &s.id)));
             }
         }
     }
     CatalogView {
         modules,
+        courses,
         sources: list.sources.iter().map(|s| source_view(s, cats.get(&s.id))).collect(),
         removed_sources: list.removed.clone(),
         multi: list.sources.len() > 1,
@@ -257,6 +263,7 @@ pub struct Preview {
     website: Option<String>,
     accent: Option<String>,
     module_count: usize,
+    course_count: usize,
     /// A few module titles, for the dialog.
     modules: Vec<String>,
     /// Already added (id), and whether it's turned on.
@@ -307,6 +314,7 @@ pub async fn preview(app: &AppHandle, url: &str, from_link: bool) -> Result<Prev
                 website: c.website.clone(),
                 accent: c.accent.clone(),
                 module_count: c.modules.len(),
+                course_count: c.courses.len(),
                 modules: c.modules.iter().take(6).map(|m| m.title.clone()).collect(),
                 existing: existing.map(|s| s.id.clone()),
                 existing_enabled: existing.is_some_and(|s| s.enabled),
@@ -323,6 +331,7 @@ pub async fn preview(app: &AppHandle, url: &str, from_link: bool) -> Result<Prev
             website: None,
             accent: None,
             module_count: 0,
+            course_count: 0,
             modules: vec![],
             existing: None,
             existing_enabled: false,

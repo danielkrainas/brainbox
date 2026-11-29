@@ -7,7 +7,8 @@ PIN), works through what's assigned to them, and their progress is kept on the
 computer. There are no accounts, and you don't need a server beyond static files.
 
 Brainbox is a shell that runs the content itself. A catalog is a JSON file on any
-static host, or on disk, that lists **modules**:
+static host, or on disk, that lists **modules**, optionally grouped into
+**courses**. The module types are:
 
 - **Articles:** Markdown or HTML to read.
 - **Videos:** played in the app.
@@ -32,7 +33,7 @@ npm run dev          # debug builds load examples/launcher.json
 ```
 
 The demo config has **Brainbox Starter** (`examples/demo/`) built in. It has one
-module of every type. To try a second catalog, add
+module of every type, and two short courses. To try a second catalog, add
 `examples/demo-science/catalog.json` ("Backyard Science Club") in
 Settings → Catalogs.
 
@@ -74,7 +75,9 @@ tiles. Students tap their tile and enter their PIN if they have one. The admin
 signs in with the password. After 5 wrong tries, sign-in pauses for 30 seconds.
 
 **Students** see their assigned modules under **To do** and **Done**, with
-progress bars and scores. A module opens full-window in the player, and **Esc**
+progress bars and scores. Modules from a course are grouped under the course's
+name, in course order. The first one still to do is marked **Next**, and the
+course stays under To do until all of it is done. A module opens full-window in the player, and **Esc**
 or **Back** returns to the list. Students only see what's assigned to them.
 
 **The admin area** has a sidebar:
@@ -84,8 +87,10 @@ or **Back** returns to the list. Students only see what's assigned to them.
 - **Family:** add, edit or remove students, set or clear PINs, and assign or
   unassign modules. This page also has the admin password and the inactivity lock
   (1–240 minutes, default 10).
-- **Modules:** browse every catalog's modules, filtered by type or subject. Open a
-  module to **Assign** it or **Preview** it. Previews are never recorded as progress.
+- **Modules:** browse every catalog's courses and modules, filtered by type or
+  subject. Open a course to **Assign course**, which assigns all of its modules,
+  or open a module to **Assign** or **Preview** it. Previews are never recorded
+  as progress.
 - **News:** only when the config has an RSS/Atom feed.
 - **Settings:**
 
@@ -120,18 +125,28 @@ ways back:
   "description": "A sampler with one module of every kind Brainbox can run.",
   "icon": "art/catalog-icon.svg",
   "accent": "#3fb68b",
-  "modules": [
+  "courses": [
     {
-      "id": "fractions-check",
-      "title": "Fractions check",
-      "type": "quiz",
-      "entry": "quizzes/fractions.json",
-      "description": "Five quick questions on halves and quarters.",
+      "id": "fractions",
+      "title": "Fractions: halves and quarters",
+      "description": "Read, then check what you know.",
       "subject": "Math",
       "ages": "8-10",
-      "estimatedMinutes": 5,
-      "completion": { "mode": "score", "pass": 0.75 }
+      "modules": [
+        { "id": "fractions-halves", "title": "Halves and quarters", "type": "article", "entry": "articles/halves.md" },
+        {
+          "id": "fractions-check",
+          "title": "Fractions check",
+          "type": "quiz",
+          "entry": "quizzes/fractions.json",
+          "estimatedMinutes": 5,
+          "completion": { "mode": "score", "pass": 0.75 }
+        }
+      ]
     }
+  ],
+  "modules": [
+    { "id": "count-along", "title": "Count along", "type": "video", "entry": "media/count-along.mp4" }
   ]
 }
 ```
@@ -150,6 +165,32 @@ admin adds it, and they're all optional:
 **Relative URLs resolve against the catalog**, so a folder holding
 `catalog.json` and its content can be uploaded anywhere as-is, such as GitHub
 Pages, S3 or a NAS share, or used straight from disk.
+
+### Courses
+
+A course is an ordered list of modules: read this, watch that, then take the quiz.
+Its modules are written inside it, in order. Top-level `modules` are ones that
+aren't in a course, and a catalog can have both, or only one or the other.
+
+- **One course per module:** a module belongs to at most one course.
+- **Ids are unique across the whole catalog,** whether a module is in a course or
+  not. Moving a module into or out of a course keeps its assignments and progress.
+- **Done:** a course is done when every module in it is done. Each module still
+  follows its own completion rule.
+
+| Course field | Meaning |
+|---|---|
+| `id` | Required. Letters, digits, `-`, `_` and `.`. Unique among the catalog's courses. |
+| `title` | Required. |
+| `modules` | The course's modules, in order, in the same format as top-level modules. |
+| `description`, `subject`, `ages`, `tags`, `author` | Optional. Shown on the course page. |
+| `icon`, `banner` | Optional artwork. Without it, Brainbox generates art. |
+
+**Assigning a course** assigns every module it has at the time. If the publisher
+adds a module later, assign the course again to pick it up. Unassigning a course
+removes all of its modules from that student.
+
+### Modules
 
 Each module needs these fields:
 

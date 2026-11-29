@@ -16,6 +16,7 @@ patterns. Update it as slices land.
 | 6 | Remove game-only code: installer, runner, library, game UI, `tools/publish.py` | **done** |
 | 7 | Backup export/restore of the local store; optional anonymous progress events to a configured endpoint | **done** |
 | — | Docs pass: README, DESIGN.md, tools/*.py, release workflow artefact names | **done** |
+| 8 | Courses: ordered groups of modules in a catalog; course pages, assign a course, students' work grouped by course | **done** |
 
 ## Local data (app data dir, `dev.brainbox.app`)
 
@@ -86,9 +87,32 @@ Completion modes and defaults by type:
 `external` entries must resolve to http(s). A module is keyed across
 catalogs as `<sourceId>:<moduleId>`.
 
-One `type` and `entry` per module for now. If multi-step modules (read, then
-quiz) are wanted later, add an optional `steps[]` rather than overloading
-`entry`.
+One `type` and `entry` per module. Multi-step learning (read, then quiz) is
+a **course**:
+
+```json
+"courses": [{ "id": "fractions", "title": "Fractions", "description": "…",
+  "subject": "Math", "ages": "8-10", "icon": "…", "banner": "…",
+  "modules": [ { "id": "fractions-halves", … }, { "id": "fractions-check", … } ] }]
+```
+
+How courses are handled (`catalog.rs`):
+
+- **Ids:** course modules are written inline. `catalog::parse` checks module ids
+  for uniqueness across the whole catalog (course and top-level modules together).
+- **Flattening:** parsing moves every course module into `Catalog::modules`,
+  tagging it with `Module::course` (`{ id, title }`). It also records the order
+  in `Course::module_ids`, so every existing lookup by `<sourceId>:<moduleId>`
+  is unchanged.
+- **Assignments** snapshot the module's course, refreshed with the other
+  snapshot fields, so grouping survives a catalog going offline.
+- **No course record:** assigning a course assigns its current modules, and
+  course completion is derived (every module done). Progress, sync and backups
+  don't change.
+- **Possible follow-ups:**
+  - "follow the course" assignments that pick up modules added later;
+  - optional sequencing, where a module unlocks after the previous one;
+  - course-level progress on the dashboard.
 
 ### Runtime formats
 

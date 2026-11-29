@@ -63,6 +63,21 @@ GLYPHS = {
 
 # ---------------------------------------------------------------- content
 
+HALVES_MD = """# Halves and quarters
+
+Cut a pizza straight down the middle and you get **two halves**. Each half is
+written **1/2**: one part out of two equal parts.
+
+Cut each half in half again and you have **four quarters**. Each is **1/4**.
+
+| Pieces | Each piece is |
+|---|---|
+| 2 | 1/2 |
+| 4 | 1/4 |
+
+Two quarters make the same amount as one half: **2/4 = 1/2**.
+"""
+
 PLANTS_MD = """# How plants drink water
 
 Plants don't have mouths, but they still need to drink. Here's how they do it.
@@ -230,7 +245,9 @@ def art(root, mid, title, hue, glyph):
     return {"banner": f"art/{mid}-banner.svg", "icon": f"art/{mid}-icon.svg"}
 
 
-def build(root, meta, modules):
+def build(root, meta, modules, courses=()):
+    """Modules with a "_course" id go into that course (in list order); the
+    rest stay top-level."""
     if root.exists():
         shutil.rmtree(root)
     root.mkdir(parents=True)
@@ -247,35 +264,66 @@ def build(root, meta, modules):
             continue
         hue, glyph = m.pop("_art")
         out.append({**m, **art(root, m["id"], m["title"], hue, glyph)})
-    catalog = {"version": "2026-11-28", **meta, "icon": "art/catalog-icon.svg", "modules": out}
+    course_list = []
+    for c in courses:
+        c = dict(c)
+        hue, glyph = c.pop("_art")
+        mine = [m for m in out if m.get("_course") == c["id"]]
+        course_list.append({**c, **art(root, "course-" + c["id"], c["title"], hue, glyph), "modules": mine})
+    for m in out:
+        m.pop("_course", None)
+    loose = [m for m in out if not any(m in c["modules"] for c in course_list)]
+    catalog = {"version": "2026-11-28", **meta, "icon": "art/catalog-icon.svg"}
+    if course_list:
+        catalog["courses"] = course_list
+    catalog["modules"] = loose
     (root / "catalog.json").write_text(json.dumps(catalog, indent=2) + "\n")
-    print(f"wrote {root / 'catalog.json'} ({len(out)} modules)")
+    print(f"wrote {root / 'catalog.json'} ({len(out)} modules, {len(course_list)} courses)")
 
 
 STARTER_META = {
     "name": "Brainbox Starter",
     "publisher": "Brainbox",
-    "description": "A sampler with one module of every kind Brainbox can run.",
+    "description": "A sampler with one module of every kind Brainbox can run, and two short courses.",
     "website": "https://example.com/brainbox",
     "accent": "#3fb68b",
     "_hue": 155, "_glyph": "leaf",
 }
 
+STARTER_COURSES = [
+    {
+        "id": "water", "title": "Where water goes", "subject": "Science", "ages": "7-11",
+        "description": "From roots to rain clouds: two short reads about how water moves.",
+        "_art": (190, "drop"),
+    },
+    {
+        "id": "fractions", "title": "Fractions: halves and quarters", "subject": "Math", "ages": "8-10",
+        "description": "Read about halves and quarters, check what you know, then explore further.",
+        "_art": (20, "pie"),
+    },
+]
+
 STARTER_MODULES = [
     {
-        "id": "plants-drink", "title": "How plants drink water", "type": "article", "entry": "articles/plants.md",
+        "id": "plants-drink", "_course": "water", "title": "How plants drink water", "type": "article", "entry": "articles/plants.md",
         "description": "Roots, stems and leaves: follow a drop of water through a plant.",
         "subject": "Science", "ages": "7-10", "estimatedMinutes": 5, "tags": ["plants", "reading"], "featured": True,
         "_files": {"articles/plants.md": PLANTS_MD}, "_art": (120, "leaf"),
     },
     {
-        "id": "water-cycle", "title": "The water cycle", "type": "article", "entry": "articles/water-cycle.html",
+        "id": "water-cycle", "_course": "water", "title": "The water cycle", "type": "article", "entry": "articles/water-cycle.html",
         "description": "Evaporation, condensation, precipitation and collection.",
         "subject": "Science", "ages": "8-11", "estimatedMinutes": 5, "tags": ["weather"],
         "_files": {"articles/water-cycle.html": WATER_CYCLE_HTML}, "_art": (200, "drop"),
     },
     {
-        "id": "fractions-check", "title": "Fractions check", "type": "quiz", "entry": "quizzes/fractions.json",
+        "id": "fractions-halves", "_course": "fractions", "title": "Halves and quarters", "type": "article", "entry": "articles/halves.md",
+        "description": "What 1/2 and 1/4 mean, with pizza.",
+        "subject": "Math", "ages": "8-10", "estimatedMinutes": 3, "tags": ["fractions", "reading"],
+        "_files": {"articles/halves.md": HALVES_MD}, "_art": (15, "pie"),
+    },
+    {
+        "id": "fractions-check", "_course": "fractions", "title": "Fractions check", "type": "quiz", "entry": "quizzes/fractions.json",
         "description": "Four quick questions on halves and quarters.",
         "subject": "Math", "ages": "8-10", "estimatedMinutes": 5, "tags": ["fractions"], "featured": True,
         "completion": {"mode": "score", "pass": 0.75},
@@ -295,7 +343,7 @@ STARTER_MODULES = [
         "_files": {"interactive/shapes/index.html": SHAPES_HTML}, "_art": (280, "shapes"),
     },
     {
-        "id": "fractions-wiki", "title": "Fractions on Wikipedia", "type": "external", "entry": "https://en.wikipedia.org/wiki/Fraction",
+        "id": "fractions-wiki", "_course": "fractions", "title": "Fractions on Wikipedia", "type": "external", "entry": "https://en.wikipedia.org/wiki/Fraction",
         "description": "Read more about fractions. Opens in your web browser.",
         "subject": "Math", "ages": "10+", "_art": (230, "globe"),
     },
@@ -326,7 +374,7 @@ SCIENCE_MODULES = [
 
 
 def main():
-    build(STARTER, dict(STARTER_META), STARTER_MODULES)
+    build(STARTER, dict(STARTER_META), STARTER_MODULES, STARTER_COURSES)
     build(SCIENCE, dict(SCIENCE_META), SCIENCE_MODULES)
     print(f"\nTo try multi-catalog mode, add {SCIENCE / 'catalog.json'} in Settings → Catalogs.")
 

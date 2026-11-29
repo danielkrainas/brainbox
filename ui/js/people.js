@@ -2,7 +2,7 @@
 // home, and the admin "Family" page. Pure render functions like views.js.
 
 import { icon } from './icons.js';
-import { S, assignmentsOf, catalogModule, source, unavailableReason, multi, progressOf } from './store.js';
+import { S, assignmentsOf, catalogModule, catalogCourse, groupByCourse, source, unavailableReason, multi, progressOf } from './store.js';
 import { esc, hashHue, initials, ago } from './util.js';
 import { art } from './views.js';
 import { TYPES, typeChip, typeIcon } from './modules.js';
@@ -120,7 +120,7 @@ function duration(secs) {
 }
 
 /** An assigned module as a card: the live catalog entry, or its snapshot. */
-function assignedCard(studentId, a) {
+function assignedCard(studentId, a, next = false) {
   const m = catalogModule(a.id);
   const p = progressOf(studentId, a.id);
   const done = p?.status === 'completed';
@@ -134,7 +134,7 @@ function assignedCard(studentId, a) {
     <div class="art-wrap" style="position:relative">
       ${art(shown)}
       <div class="corner">${typeChip(shown, 'glass')}</div>
-      ${fresh && m ? '<span class="new-badge">New</span>' : ''}
+      ${next && m ? '<span class="new-badge next">Next</span>' : fresh && m ? '<span class="new-badge">New</span>' : ''}
       ${done ? `<span class="done-badge" title="Done">${icon('check')}</span>` : ''}
       ${p && !done && p.progress > 0 ? `<div class="card-prog"><i style="width:${pct(p.progress)}"></i></div>` : ''}
     </div>
@@ -149,24 +149,44 @@ function studentHome() {
   const s = currentStudent();
   const list = assignmentsOf(s.id);
   const isDone = (a) => progressOf(s.id, a.id)?.status === 'completed';
-  const todo = list.filter((a) => !isDone(a));
-  const done = list.filter(isDone);
-  const grid = (xs) => `<div class="grid">${xs.map((a) => assignedCard(s.id, a)).join('')}</div>`;
+  const grid = (xs, next) => `<div class="grid">${xs.map((a) => assignedCard(s.id, a, a === next)).join('')}</div>`;
+  // A course stays under To do, whole and in order, until all of it is done.
+  const { courses, loose } = groupByCourse(list);
+  const courseDone = (g) => g.items.every(isDone);
+  const courseBlock = (g) => {
+    const n = g.items.filter(isDone).length;
+    const next = g.items.find((a) => !isDone(a) && catalogModule(a.id));
+    return `<div class="stu-course">
+      <div class="stu-course-head">${icon('layers')}<h3>${esc(g.title)}</h3>
+        <span class="n">${n} of ${g.items.length} done</span>
+        <div class="stu-course-bar"><i style="width:${pct(n / g.items.length)}"></i></div></div>
+      ${grid(g.items, next)}</div>`;
+  };
+  const todoCourses = courses.filter((g) => !courseDone(g));
+  const doneCourses = courses.filter(courseDone);
+  const todoLoose = loose.filter((a) => !isDone(a));
+  const doneLoose = loose.filter(isDone);
+  const todoCount = todoLoose.length + todoCourses.reduce((t, g) => t + g.items.filter((a) => !isDone(a)).length, 0);
+  const doneCount = doneLoose.length + doneCourses.reduce((t, g) => t + g.items.length, 0);
+  const todo = todoCourses.length || todoLoose.length
+    ? `${todoCourses.map(courseBlock).join('')}${todoLoose.length ? `${todoCourses.length ? '<div class="stu-course-head loose"><h3>Other modules</h3></div>' : ''}${grid(todoLoose)}` : ''}`
+    : '';
+  const done = `${doneCourses.map(courseBlock).join('')}${doneLoose.length ? grid(doneLoose) : ''}`;
   const body = !list.length
     ? `<div class="empty-card">
         <div class="empty-ic">${icon('book')}</div>
         <h3>No modules assigned yet</h3>
         <p>When a grown-up assigns you something to learn, it will show up here.</p>
       </div>`
-    : `${todo.length ? grid(todo) : `<div class="empty-card"><div class="empty-ic">${icon('check')}</div><h3>All done!</h3><p>You've finished everything. Nice work!</p></div>`}
-       ${done.length ? `<div class="section-head stu-done-head"><h2>Done</h2><span class="link" style="cursor:default">${done.length}</span></div>${grid(done)}` : ''}`;
+    : `${todo || `<div class="empty-card"><div class="empty-ic">${icon('check')}</div><h3>All done!</h3><p>You've finished everything. Nice work!</p></div>`}
+       ${doneCount ? `<div class="section-head stu-done-head"><h2>Done</h2><span class="link" style="cursor:default">${doneCount}</span></div>${done}` : ''}`;
   return `<div class="stu">
       <header class="stu-head">
         <div class="stu-who">${avatar(s, 'lg')}<div><div class="kicker">Signed in</div><h1>Hi, ${esc(displayName(s))}!</h1></div></div>
         <button class="btn ghost" data-action="sign-out">${icon('users')} Switch user</button>
       </header>
       <section class="section">
-        <div class="section-head"><h2>To do</h2>${todo.length ? `<span class="link" style="cursor:default">${todo.length}</span>` : ''}</div>
+        <div class="section-head"><h2>To do</h2>${todoCount ? `<span class="link" style="cursor:default">${todoCount}</span>` : ''}</div>
         ${body}
       </section>
     </div>`;
@@ -237,6 +257,21 @@ function assignmentRow(studentId, a) {
   </div>`;
 }
 
+/** A student's assignments: one group per course, then the rest. */
+function assignmentGroups(studentId, list) {
+  const { courses, loose } = groupByCourse(list);
+  const done = (a) => progressOf(studentId, a.id)?.status === 'completed';
+  const groups = courses.map((g) => {
+    const c = catalogCourse(g.id);
+    const title = c ? `<a href="#/course/${encodeURIComponent(g.id)}">${esc(g.title)}</a>` : esc(g.title);
+    const partial = c && c.modules.length > g.items.length ? ` · ${g.items.length} of ${c.modules.length} modules assigned` : '';
+    return `<section class="set-group"><h2>${icon('layers')} ${title} <span class="h-sub">${g.items.filter(done).length} of ${g.items.length} done${partial}</span></h2>
+      ${g.items.map((a) => assignmentRow(studentId, a)).join('')}</section>`;
+  });
+  if (loose.length) groups.push(`<section class="set-group"><h2>${courses.length ? 'Other modules' : 'Assigned modules'}</h2>${loose.map((a) => assignmentRow(studentId, a)).join('')}</section>`);
+  return groups.join('');
+}
+
 export function studentPage(id) {
   const s = S.profiles?.students.find((x) => x.id === id);
   if (!s) {
@@ -253,8 +288,6 @@ export function studentPage(id) {
         <button class="btn primary" data-action="assign-student" data-id="${esc(s.id)}">${icon('plus')} Assign modules</button>
       </div>
     </div>
-    <section class="set-group"><h2>Assigned modules</h2>
-      ${list.length ? list.map((a) => assignmentRow(s.id, a)).join('') : `<div class="set-empty">No modules assigned yet. Use <b>Assign modules</b> to pick some from your catalogs.</div>`}
-    </section>
+    ${list.length ? assignmentGroups(s.id, list) : `<section class="set-group"><h2>Assigned modules</h2><div class="set-empty">No modules assigned yet. Use <b>Assign modules</b> to pick some from your catalogs.</div></section>`}
   </div>`;
 }

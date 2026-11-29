@@ -99,6 +99,17 @@ pub struct Module {
     /// Defaults by type; see [`Module::completion`].
     #[serde(default, rename = "completion")]
     pub completion_rule: Option<Completion>,
+    /// The course this module is in, set by `catalog::parse` (never read
+    /// from the catalog's module entry itself).
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub course: Option<CourseRef>,
+}
+
+/// Which course a module belongs to.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CourseRef {
+    pub id: String,
+    pub title: String,
 }
 
 impl Module {
@@ -177,6 +188,9 @@ pub struct ModuleView {
     pub banner: Option<String>,
     pub featured: bool,
     pub completion: Completion,
+    /// `<sourceId>:<courseId>` of the course it's in, if any.
+    pub course_id: Option<String>,
+    pub course_title: Option<String>,
 }
 
 impl ModuleView {
@@ -201,6 +215,8 @@ impl ModuleView {
             banner: resolve_image(&m.banner, base),
             featured: m.featured,
             completion: m.completion(),
+            course_id: m.course.as_ref().map(|c| key(source_id, &c.id)),
+            course_title: m.course.as_ref().map(|c| c.title.clone()),
         }
     }
 }

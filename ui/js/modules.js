@@ -1,8 +1,9 @@
 // Learning modules as the admin browses them: the Modules page (every enabled
-// catalog), a module's detail page, and search. Pure render functions.
+// catalog's courses and modules), course and module detail pages, and search.
+// Pure render functions.
 
 import { icon } from './icons.js';
-import { S, sources, source, multi, modules, catalogModule, assignedTo } from './store.js';
+import { S, sources, source, multi, modules, catalogModule, assignedTo, courses, catalogCourse, courseModules, courseStatus } from './store.js';
 import { esc, ago } from './util.js';
 import { art, sourceIcon } from './views.js';
 import { avatar } from './people.js';
@@ -56,6 +57,34 @@ export function moduleCard(m) {
     <div class="body">
       <div class="name">${esc(m.title)}</div>
       <div class="meta"><span class="dev">${metaLine(m) || esc(source(m.sourceId)?.name || '')}</span>${assignedBadge(m)}</div>
+    </div>
+  </div>`;
+}
+
+/** "4 modules · about 35 min" */
+function courseMeta(c) {
+  const ms = courseModules(c);
+  const mins = ms.reduce((t, m) => t + (m.estimatedMinutes || 0), 0);
+  return [plural(c.modules.length, 'module'), c.subject, c.ages && `Ages ${c.ages}`, mins && `about ${mins} min`].filter(Boolean).map(esc).join(' · ');
+}
+
+/** Students with every module of a course, and with some of it. */
+function courseStudents(c) {
+  const all = S.profiles?.students || [];
+  const st = all.map((s) => ({ s, ...courseStatus(s.id, c) }));
+  return { full: st.filter((x) => x.total && x.assigned === x.total), part: st.filter((x) => x.assigned && x.assigned < x.total) };
+}
+
+export function courseCard(c) {
+  const n = courseStudents(c).full.length;
+  return `<div class="card mod-card course-card" data-href="#/course/${encodeURIComponent(c.id)}">
+    <div class="art-wrap" style="position:relative">
+      ${art(artOf(c))}
+      <div class="corner"><span class="chip type-chip t-course glass">${icon('layers')}Course</span></div>
+    </div>
+    <div class="body">
+      <div class="name">${esc(c.title)}</div>
+      <div class="meta"><span class="dev">${courseMeta(c)}</span>${n ? `<span class="pill assigned" title="Assigned to ${n} student${n === 1 ? '' : 's'}">${icon('users')}${n}</span>` : ''}</div>
     </div>
   </div>`;
 }
@@ -131,9 +160,21 @@ function toolbar(all) {
   </div>`;
 }
 
+/** Courses shown on the Modules page: only with no type filter, matching the subject filter. */
+function shownCourses() {
+  if (S.modType !== 'all') return [];
+  return courses().filter((c) => S.modSubject === 'all' || c.subject === S.modSubject || courseModules(c).some((m) => m.subject === S.modSubject));
+}
+
+function courseRow(list) {
+  return list.length ? `<div class="sub-head">Courses</div><div class="grid">${list.map(courseCard).join('')}</div><div class="sub-head">Modules</div>` : '';
+}
+
 function catalogSections(list) {
+  const cs = shownCourses();
   return sources().filter((s) => s.enabled).map((s) => {
     const mine = list.filter((m) => m.sourceId === s.id);
+    const myCourses = cs.filter((c) => c.sourceId === s.id);
     const head = `<div class="section-head src-head">
         <h2>${sourceIcon(s, 'src-ic lg')}<span>${esc(s.name)}</span>${s.publisher && s.publisher !== s.name ? `<span class="pub">${esc(s.publisher)}</span>` : ''}</h2>
         ${s.loaded ? `<span class="link" style="cursor:default">${plural(s.moduleCount, 'module')}</span>` : ''}</div>`;
@@ -141,7 +182,7 @@ function catalogSections(list) {
       return `<section class="section">${head}<div class="notice danger">${icon('wifiOff')}<div class="grow"><div class="t">Couldn't load this catalog</div><div class="s selectable">${esc(s.error || '')}</div></div><button class="btn sm" data-action="source-refresh" data-sid="${esc(s.id)}">${icon('refresh')} Retry</button></div></section>`;
     }
     if (!mine.length) return `<section class="section">${head}<p class="src-empty">${S.modType === 'all' && S.modSubject === 'all' ? 'No modules in this catalog yet.' : 'Nothing here matches the filter.'}</p></section>`;
-    return `<section class="section">${head}${s.description ? `<p class="src-desc">${esc(s.description)}</p>` : ''}<div class="grid">${mine.map(moduleCard).join('')}</div></section>`;
+    return `<section class="section">${head}${s.description ? `<p class="src-desc">${esc(s.description)}</p>` : ''}${courseRow(myCourses)}<div class="grid">${mine.map(moduleCard).join('')}</div></section>`;
   }).join('');
 }
 
@@ -150,7 +191,7 @@ export function modulesPage() {
   if (!sources().some((s) => s.enabled)) return noCatalogs();
   if (!sources().some((s) => s.enabled && s.loaded)) return S.catalogLoading ? loading() : unreachable();
   const all = modules();
-  const head = `<div class="page-head"><div><h1>Modules</h1><p class="sub">Everything in your catalogs. Open a module to assign it.</p></div>
+  const head = `<div class="page-head"><div><h1>Modules</h1><p class="sub">Everything in your catalogs. Open a course or a module to assign it.</p></div>
     ${S.config?.allowAddingCatalogs ? `<button class="btn ghost" data-action="add-catalog">${icon('plus')} Add catalog</button>` : ''}</div>`;
   if (!all.length) {
     return `${offlineBanner()}<div class="page">${head}${emptyState('book', 'No modules yet', `${multi() ? 'Your catalogs are' : 'The catalog is'} empty. New modules show up here when the publisher adds them.`)}</div>`;
@@ -159,7 +200,7 @@ export function modulesPage() {
   const body = multi()
     ? catalogSections(list)
     : list.length
-      ? `<div class="grid">${list.map(moduleCard).join('')}</div>`
+      ? `${courseRow(shownCourses())}<div class="grid">${list.map(moduleCard).join('')}</div>`
       : `<p class="src-empty">Nothing matches the filter.</p>`;
   return `${offlineBanner()}<div class="page">${head}${toolbar(all)}<div class="mod-list">${body}</div></div>`;
 }
@@ -173,6 +214,7 @@ export function modulePage(id) {
     return `<div class="page">${emptyState('book', 'Module not found', 'It may have been removed from its catalog, or its catalog is turned off.', `<a class="btn ghost" href="#/modules">Back to modules</a>`)}</div>`;
   }
   const src = source(m.sourceId);
+  const course = m.courseId ? catalogCourse(m.courseId) : null;
   const kv = (k, v) => (v ? `<div class="kv"><span class="k">${k}</span><span class="v">${v}</span></div>` : '');
   const preview = `<button class="btn ghost lg" data-action="preview-module" data-id="${esc(m.id)}"${m.entryError ? ' disabled' : ''}>${icon('play')} Preview</button>`;
   const open = `<button class="btn primary lg" data-action="assign-module" data-id="${esc(m.id)}">${icon('users')} Assign</button>${preview}`;
@@ -180,7 +222,8 @@ export function modulePage(id) {
     <div class="game-top">
       <div class="game-title">
         <div><h1>${esc(m.title)}</h1>
-          <div class="by">${typeChip(m)}${metaLine(m) ? `<span>${metaLine(m)}</span>` : ''}</div></div>
+          <div class="by">${typeChip(m)}${metaLine(m) ? `<span>${metaLine(m)}</span>` : ''}</div>
+          ${course ? `<a class="part-of" href="#/course/${encodeURIComponent(course.id)}">${icon('layers')} Part of <b>${esc(course.title)}</b> · ${course.modules.indexOf(m.id) + 1} of ${course.modules.length}</a>` : ''}</div>
       </div>
       <div class="action-bar">
         <div class="acts">${open}</div>
@@ -201,6 +244,7 @@ export function modulePage(id) {
         ${assignedCard(m)}
         <div class="side-card">
           ${kv('Type', esc(TYPES[m.type]?.label || m.type))}
+          ${course ? kv('Course', `<a href="#/course/${encodeURIComponent(course.id)}">${esc(course.title)}</a>`) : ''}
           ${kv('Subject', esc(m.subject || ''))}
           ${kv('Ages', esc(m.ages || ''))}
           ${kv('Author', esc(m.author || ''))}
@@ -213,15 +257,75 @@ export function modulePage(id) {
     </div>`;
 }
 
+// ---------------------------------------------------------------- course page
+
+export function coursePage(id) {
+  const c = catalogCourse(id);
+  if (!c) {
+    if (!S.catalog && S.catalogLoading) return loading();
+    return `<div class="page">${emptyState('layers', 'Course not found', 'It may have been removed from its catalog, or its catalog is turned off.', `<a class="btn ghost" href="#/modules">Back to modules</a>`)}</div>`;
+  }
+  const src = source(c.sourceId);
+  const ms = courseModules(c);
+  const kv = (k, v) => (v ? `<div class="kv"><span class="k">${k}</span><span class="v">${v}</span></div>` : '');
+  const { full, part } = courseStudents(c);
+  const who = (xs, sub) => xs.map((x) => `<a class="who-row" href="#/student/${encodeURIComponent(x.s.id)}">${avatar(x.s, 'sm')}<span>${esc(x.s.alias)}</span><span class="muted">${sub(x)}</span></a>`).join('');
+  const steps = ms.length
+    ? `<ol class="course-steps">${ms.map((m, i) => `<li><a class="course-step" href="#/module/${encodeURIComponent(m.id)}">
+        <span class="n">${i + 1}</span>${typeIcon(m)}
+        <span class="grow"><span class="t">${esc(m.title)}</span><span class="s">${[TYPES[m.type]?.label, m.estimatedMinutes && `${m.estimatedMinutes} min`].filter(Boolean).map(esc).join(' · ')}</span></span>
+        ${icon('forward')}</a></li>`).join('')}</ol>`
+    : '<p class="muted">This course has no modules yet.</p>';
+  return `<div class="game-hero">${art(artOf(c), { fs: '140px' })}<button class="btn subtle back" data-action="back">${icon('back')} Back</button></div>
+    <div class="game-top">
+      <div class="game-title">
+        <div><h1>${esc(c.title)}</h1>
+          <div class="by"><span class="chip type-chip t-course">${icon('layers')}Course</span><span>${courseMeta(c)}</span></div></div>
+      </div>
+      <div class="action-bar">
+        <div class="acts"><button class="btn primary lg" data-action="assign-course" data-id="${esc(c.id)}"${ms.length ? '' : ' disabled'}>${icon('users')} Assign course</button></div>
+        <div class="stats">
+          <div class="stat"><div class="k">Completed when</div><div class="v">Every module is done</div></div>
+          ${src ? `<div class="stat"><div class="k">Catalog</div><div class="v">${esc(src.name)}</div></div>` : ''}
+        </div>
+      </div>
+    </div>
+    <div class="game-body">
+      <div>
+        ${c.description ? `<div class="block"><h2>About this course</h2><div class="prose selectable">${esc(c.description)}</div></div>` : ''}
+        <div class="block"><h2>Modules</h2>${steps}</div>
+        ${c.tags?.length ? `<div class="block"><h2>Tags</h2><div class="tags">${c.tags.map((t) => `<span class="chip">${esc(t)}</span>`).join('')}</div></div>` : ''}
+      </div>
+      <aside>
+        <div class="side-card assigned-card"><div class="k">Assigned to</div>
+          ${full.length || part.length
+            ? who(full, (x) => `${x.done} of ${x.total} done`) + who(part, (x) => `${x.assigned} of ${x.total} assigned`)
+            : '<p class="muted">No one yet.</p>'}
+        </div>
+        <div class="side-card">
+          ${kv('Subject', esc(c.subject || ''))}
+          ${kv('Ages', esc(c.ages || ''))}
+          ${kv('Author', esc(c.author || ''))}
+          ${kv('Course id', `<code class="selectable">${esc(c.courseId)}</code>`)}
+        </div>
+      </aside>
+    </div>`;
+}
+
 // ---------------------------------------------------------------- search
 
 export function searchResults(q) {
   const ql = q.trim().toLowerCase();
+  const match = (xs) => xs.some((s) => s && s.toLowerCase().includes(ql));
+  const cs = courses().filter((c) => match([c.title, c.subject, c.description, ...(c.tags || [])])).slice(0, 3);
   const hits = modules()
-    .filter((m) => [m.title, m.subject, m.description, TYPES[m.type]?.label, ...(m.tags || [])].some((s) => s && s.toLowerCase().includes(ql)))
-    .slice(0, 6);
-  if (!hits.length) return `<div class="search-empty">No modules match “${esc(q)}”</div>`;
-  return hits.map((m, i) => `<a class="search-item${i === 0 ? ' active' : ''}" href="#/module/${encodeURIComponent(m.id)}">
+    .filter((m) => match([m.title, m.subject, m.description, m.courseTitle, TYPES[m.type]?.label, ...(m.tags || [])]))
+    .slice(0, 6 - cs.length);
+  if (!hits.length && !cs.length) return `<div class="search-empty">Nothing matches “${esc(q)}”</div>`;
+  return cs.map((c, i) => `<a class="search-item${i === 0 ? ' active' : ''}" href="#/course/${encodeURIComponent(c.id)}">
+    ${art(artOf(c), { cls: 'thumb', fs: '12px' })}
+    <div class="meta"><div class="t">${esc(c.title)}</div><div class="s">Course · ${plural(c.modules.length, 'module')}</div></div>
+  </a>`).join('') + hits.map((m, i) => `<a class="search-item${i === 0 && !cs.length ? ' active' : ''}" href="#/module/${encodeURIComponent(m.id)}">
     ${art(artOf(m), { cls: 'thumb', fs: '12px' })}
     <div class="meta"><div class="t">${esc(m.title)}</div><div class="s">${esc(TYPES[m.type]?.label || '')}${multi() ? ` · ${esc(source(m.sourceId)?.name || '')}` : m.subject ? ` · ${esc(m.subject)}` : ''}</div></div>
   </a>`).join('');

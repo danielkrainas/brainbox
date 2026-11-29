@@ -133,7 +133,7 @@ export function sidebar() {
   return `<nav class="nav">
       ${nav('dashboard', 'chart', 'Dashboard')}
       ${nav('family', 'users', 'Family')}
-      ${nav('modules', 'book', 'Modules', r.name === 'modules' || r.name === 'module')}
+      ${nav('modules', 'book', 'Modules', ['modules', 'module', 'course'].includes(r.name))}
       ${S.config?.rssUrl ? nav('news', 'news', 'News') : ''}
     </nav>
     <div class="side-list"></div>

@@ -1,5 +1,5 @@
 import { icon } from './icons.js';
-import { S, isAdmin, assignedTo, assignmentsOf, modules as allModules, catalogModule, sources, source, multi } from './store.js';
+import { S, isAdmin, assignedTo, assignmentsOf, modules as allModules, catalogModule, catalogCourse, courseModules, courseStatus, courses as allCourses, sources, source, multi } from './store.js';
 import * as V from './views.js';
 import * as P from './people.js';
 import * as M from './modules.js';
@@ -277,7 +277,7 @@ function addCatalogFlow({ url = '', name = null, fromLink = false, importing = f
       show(`<div class="cat-head">${V.sourceIcon({ id: p.url, name: title, icon: p.icon, accent: p.accent }, 'src-ic xl')}
           <div><div class="kicker">${fromLink && !already ? 'Add this catalog?' : 'Catalog'}</div><h3>${esc(title)}</h3>${p.publisher && p.publisher !== title ? `<div class="pub">by ${esc(p.publisher)}</div>` : ''}</div></div>
         ${p.description ? `<p>${esc(p.description)}</p>` : ''}
-        <div class="cat-games"><b>${plural(p.moduleCount, 'module')}</b>${p.modules.length ? ` — ${p.modules.map(esc).join(', ')}${more}` : ''}</div>
+        <div class="cat-games"><b>${plural(p.moduleCount, 'module')}${p.courseCount ? ` in ${plural(p.courseCount, 'course')}` : ''}</b>${p.modules.length ? ` — ${p.modules.map(esc).join(', ')}${more}` : ''}</div>
         <code class="cat-url selectable">${esc(p.url)}</code>
         ${already ? `<p class="cat-note">${icon('check')} You already have this catalog.</p>`
           : fromLink ? `<p class="cat-note warn">${icon('info')} A link asked to add this catalog to ${esc(S.config.name)}. Only add catalogs from people you trust: their modules will be shown to your students, and interactive ones run on this computer.</p>` : ''}
@@ -332,7 +332,7 @@ async function takePendingLinks() {
 // ---------------------------------------------------------------- routing & rendering
 
 /** Admin pages. */
-const ADMIN_ROUTES = ['dashboard', 'family', 'student', 'modules', 'module', 'news', 'settings'];
+const ADMIN_ROUTES = ['dashboard', 'family', 'student', 'modules', 'module', 'course', 'news', 'settings'];
 
 function parseRoute() {
   const parts = location.hash.replace(/^#\/?/, '').split('/');
@@ -348,6 +348,7 @@ function pageHtml() {
     case 'family': return P.familyPage();
     case 'student': return P.studentPage(r.id);
     case 'module': return M.modulePage(r.id);
+    case 'course': return M.coursePage(r.id);
     case 'modules': return M.modulesPage();
     case 'news': return V.newsPage();
     case 'settings': return V.settingsPage();
@@ -787,18 +788,54 @@ const actions = {
     const r = await applyAssignments((ids) => ({ studentIds: ids, moduleIds: [id] }), before, picked);
     if (r.added || r.removed) toast({ title: 'Assignments saved', sub: m.title, kind: 'ok', ms: 3000 });
   },
+  /**
+   * Assign a whole course: every module in it. Students who have all of it
+   * start checked; unchecking them unassigns the course's modules. Students
+   * with part of it start unchecked, and checking them assigns the rest.
+   */
+  async 'assign-course'({ id }) {
+    const c = catalogCourse(id);
+    const ids = courseModules(c).map((m) => m.id);
+    if (!c || !ids.length) return;
+    const students = S.profiles?.students || [];
+    const st = Object.fromEntries(students.map((s) => [s.id, courseStatus(s.id, c)]));
+    const before = new Set(students.filter((s) => st[s.id].assigned === st[s.id].total).map((s) => s.id));
+    const picked = await checklistModal({
+      title: `Assign “${c.title}”`,
+      text: `Choose who should do this course. They get all ${plural(ids.length, 'module')}, in order.`,
+      groups: [{ items: students.map((s) => {
+        const x = st[s.id];
+        const sub = x.assigned === x.total ? `${x.done} of ${x.total} done` : x.assigned ? `Has ${x.assigned} of ${x.total} modules` : s.firstName || '';
+        return { id: s.id, label: s.alias, sub, lead: P.avatar(s, 'sm'), checked: before.has(s.id) };
+      }) }],
+      empty: 'Add a student on the Family page first.',
+    });
+    if (!picked) return;
+    const add = [...picked].filter((sid) => !before.has(sid));
+    const remove = [...before].filter((sid) => !picked.has(sid));
+    if (add.length) await call('assign_modules', { studentIds: add, moduleIds: ids });
+    if (remove.length) await call('unassign_modules', { studentIds: remove, moduleIds: ids });
+    if (add.length || remove.length) toast({ title: 'Assignments saved', sub: c.title, kind: 'ok', ms: 3000 });
+  },
   /** Student page: choose which modules a student has. */
   async 'assign-student'({ id }) {
     const s = S.profiles?.students.find((x) => x.id === id);
     if (!s) return;
     const before = new Set(assignmentsOf(id).map((a) => a.id).filter((mid) => catalogModule(mid)));
-    const groups = sources().filter((src) => src.enabled && src.loaded).map((src) => ({
-      label: multi() ? src.name : '',
-      items: allModules().filter((m) => m.sourceId === src.id).map((m) => ({
-        id: m.id, label: m.title, sub: [M.TYPES[m.type]?.label, m.subject, m.ages && `Ages ${m.ages}`].filter(Boolean).join(' · '),
-        lead: M.typeIcon(m), checked: before.has(m.id),
-      })),
-    }));
+    const item = (m) => ({
+      id: m.id, label: m.title, sub: [M.TYPES[m.type]?.label, m.subject, m.ages && `Ages ${m.ages}`].filter(Boolean).join(' · '),
+      lead: M.typeIcon(m), checked: before.has(m.id),
+    });
+    // One group per course (in course order), then the catalog's other modules.
+    const groups = sources().filter((src) => src.enabled && src.loaded).flatMap((src) => {
+      const prefix = multi() ? `${src.name} · ` : '';
+      const cs = allCourses().filter((c) => c.sourceId === src.id && c.modules.length);
+      const loose = allModules().filter((m) => m.sourceId === src.id && !m.courseId);
+      return [
+        ...cs.map((c) => ({ label: `${prefix}${c.title}`, items: courseModules(c).map(item) })),
+        ...(loose.length ? [{ label: cs.length ? `${prefix}Other modules` : multi() ? src.name : '', items: loose.map(item) }] : []),
+      ];
+    });
     const picked = await checklistModal({
       title: `Assign modules to ${s.alias}`,
       groups,

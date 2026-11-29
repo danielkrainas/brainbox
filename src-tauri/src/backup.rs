@@ -191,6 +191,7 @@ mod tests {
                 title: "M1".into(),
                 kind: ModuleKind::Article,
                 subject: None,
+                course: None,
             }],
         );
         let mut progress = BTreeMap::new();

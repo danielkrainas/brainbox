@@ -41,9 +41,21 @@ publish: a parent, a tutor, a co-op or a curriculum author.
   password, because whoever has the computer already has the data.
 
 ### Content model
-- **Catalog:** `{ name, publisher, icon, description, website, supportUrl, accent, modules[] }`.
+- **Catalog:** `{ name, publisher, icon, description, website, supportUrl, accent, courses[], modules[] }`.
   Relative URLs resolve against the catalog's own location, so a folder can be
   hosted anywhere or used from disk.
+- **Course:** `{ id, title, description, subject, ages, icon, banner, modules[] }`.
+  It's an ordered group of modules, and the modules are written inside it.
+  - **Membership:** a module belongs to at most one course. Top-level `modules[]`
+    are the ones not in a course.
+  - **Ids:** module ids are unique across the whole catalog, so a module's key
+    doesn't depend on its course. Moving a module between courses keeps its
+    progress.
+  - **Parsing:** everything is flattened into one module list, and each module
+    remembers its course.
+  - **Assigning:** a course is assigned as all of its modules. A course is done
+    when every module is done. There's no separate course record in
+    assignments or progress.
 - **Module:** `{ id, title, type, entry, subject, ages, tags, estimatedMinutes, completion, … }`.
   - **`type`** is `article`, `video`, `quiz`, `html` or `external`, and each module
     has a single `entry`.

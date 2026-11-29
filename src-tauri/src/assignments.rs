@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::Result;
 use crate::util::{now, write_atomic};
-use crate::module::{self, Module, ModuleKind};
+use crate::module::{self, CourseRef, Module, ModuleKind};
 
 pub const FILE_NAME: &str = "assignments.json";
 
@@ -53,6 +53,9 @@ pub struct Assignment {
     pub kind: ModuleKind,
     #[serde(default)]
     pub subject: Option<String>,
+    /// The course the module is in (its id within the catalog, and title).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub course: Option<CourseRef>,
 }
 
 impl Assignment {
@@ -66,6 +69,7 @@ impl Assignment {
             title: m.title.clone(),
             kind: m.kind,
             subject: m.subject.clone(),
+            course: m.course.clone(),
         }
     }
 }
@@ -122,8 +126,8 @@ impl Assignments {
         let mut changed = false;
         for a in self.students.values_mut().flatten() {
             if let Some(m) = modules.get(&a.id) {
-                if a.title != m.title || a.kind != m.kind || a.subject != m.subject {
-                    (a.title, a.kind, a.subject) = (m.title.clone(), m.kind, m.subject.clone());
+                if a.title != m.title || a.kind != m.kind || a.subject != m.subject || a.course != m.course {
+                    (a.title, a.kind, a.subject, a.course) = (m.title.clone(), m.kind, m.subject.clone(), m.course.clone());
                     changed = true;
                 }
             }
@@ -147,6 +151,7 @@ mod tests {
             title: m.into(),
             kind: ModuleKind::Article,
             subject: None,
+            course: None,
         }
     }
 
@@ -180,5 +185,11 @@ mod tests {
         assert_eq!(s.for_student("kid")[0].title, "Renamed");
         assert_eq!(s.for_student("kid")[0].kind, ModuleKind::Quiz);
         assert!(!s.refresh_snapshots(&views), "unchanged the second time");
+
+        // Moved into a course.
+        let c = crate::catalog::parse(br#"{"courses":[{"id":"co","title":"Course","modules":[{"id":"one","title":"Renamed","type":"quiz","entry":"https://x/q.json"}]}]}"#).unwrap();
+        let views = HashMap::from([("c:one".to_string(), c.modules[0].clone())]);
+        assert!(s.refresh_snapshots(&views));
+        assert_eq!(s.for_student("kid")[0].course.as_ref().map(|c| c.id.as_str()), Some("co"));
     }
 }

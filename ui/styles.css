@@ -670,6 +670,41 @@ body[data-mode="screen"] .nav-arrows { display: none; }
 .pill.assigned::before { display: none; }
 
 /* ==========================================================================
+   Courses
+   ========================================================================== */
+
+.type-chip.t-course { --tc: 28 80% 62%; }
+.sub-head { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--text-faint); margin: 4px 0 12px; }
+.grid + .sub-head { margin-top: 28px; }
+.course-card .art-wrap::after { content: ""; position: absolute; inset: auto 10px -6px; height: 6px; border-radius: 0 0 10px 10px; background: var(--surface-3); z-index: -1; }
+.part-of { display: inline-flex; align-items: center; gap: 6px; margin-top: 10px; color: var(--text-dim); font-size: 14px; }
+.part-of .ic { width: 16px; height: 16px; color: hsl(28 80% 62%); }
+.part-of:hover, .part-of:hover b { color: var(--accent-hover); }
+.course-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.course-step { display: flex; align-items: center; gap: 14px; padding: 12px 16px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--border); transition: background .12s; }
+.course-step:hover { background: var(--surface-2); }
+.course-step .n { width: 24px; text-align: center; font-weight: 800; color: var(--text-faint); }
+.course-step .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.course-step .t { font-weight: 600; }
+.course-step .s { font-size: 12.5px; color: var(--text-faint); }
+.course-step > .ic { width: 16px; height: 16px; color: var(--text-faint); }
+.who-row .muted { margin-left: auto; font-weight: 500; font-size: 12.5px; color: var(--text-faint); }
+.set-group h2 .ic { width: 16px; height: 16px; vertical-align: -2px; color: hsl(28 80% 62%); }
+.set-group h2 a:hover { color: var(--accent-hover); }
+.set-group h2 .h-sub { margin-left: 8px; font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--text-faint); }
+
+/* Student home: a course block */
+.stu-course { margin-bottom: 28px; }
+.stu-course-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.stu-course-head > .ic { width: 20px; height: 20px; color: hsl(28 80% 62%); }
+.stu-course-head h3 { font-size: 18px; font-weight: 700; }
+.stu-course-head .n { color: var(--text-faint); font-size: 13.5px; }
+.stu-course-bar { flex: 1; max-width: 220px; height: 6px; border-radius: 99px; background: var(--surface-3); overflow: hidden; margin-left: 6px; }
+.stu-course-bar i { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
+.stu-course-head.loose { margin-top: 8px; }
+.stu-card .new-badge.next { background: hsl(28 80% 55%); color: #fff; }
+
+/* ==========================================================================
    Module player
    ========================================================================== */
 
