@@ -242,6 +242,15 @@ with lots of assets, and modules that should work offline:
 - **Updating:** a new `sha256`, or a new `version` when there's no `sha256`,
   makes Brainbox fetch the zip again. Reusing a URL with neither changed keeps
   the old copy. Old copies are deleted once the new one is unpacked.
+- **Cleaning up:** after catalogs refresh, Brainbox also deletes packages of
+  modules no longer in their catalog (or no longer packaged) and of catalogs you
+  removed. A catalog that's only turned off keeps its packages. **Settings →
+  Storage → Downloaded modules** shows how much space packages use, and
+  **Clean up** removes unused copies straight away.
+- **Seeing what's downloaded:** a packaged module's page says whether it's
+  downloaded (and its size on disk), downloading, failed (with the error) or not
+  downloaded yet, with **Download now** / **Try again**. A student's page notes
+  assigned modules that are still downloading or failed.
 - **Not for `external` modules.**
 
 ### Completion

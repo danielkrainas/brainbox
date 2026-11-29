@@ -253,10 +253,39 @@ export function modulePage(id) {
           ${kv('Module id', `<code class="selectable">${esc(m.moduleId)}</code>`)}
           ${src?.fetchedAt ? kv('Catalog synced', esc(ago(src.fetchedAt))) : ''}
         </div>
-        ${m.package ? `<div class="side-card entry-card"><div class="k">Package${m.packageSize ? ` · ${esc(bytes(m.packageSize))}` : ''}</div><code class="selectable">${esc(m.package)}</code></div>` : ''}
+        ${m.package ? packageCard(m) : ''}
         ${m.entry ? `<div class="side-card entry-card"><div class="k">${m.package ? 'Entry in package' : 'Entry'}</div><code class="selectable">${esc(m.entry.startsWith('data:') ? '(inline)' : m.entry)}</code></div>` : ''}
       </aside>
     </div>`;
+}
+
+/**
+ * A packaged module's download state as { text, kind, action? } (null for
+ * modules without a package): kind is 'ok', 'busy', 'warn' or 'err'.
+ */
+export function packageState(m) {
+  if (!m?.package) return null;
+  const s = S.packages[m.id];
+  if (!s) return { text: 'Checking…', kind: 'busy' };
+  switch (s.state) {
+    case 'ready': return { text: `Downloaded · ${bytes(s.bytes)} on this computer`, kind: 'ok' };
+    case 'downloading': {
+      const pct = s.total ? ` · ${Math.min(100, Math.round((s.done / s.total) * 100))}%` : '';
+      return { text: `Downloading${pct}`, kind: 'busy' };
+    }
+    case 'failed': return { text: `Download failed: ${s.error}`, kind: 'err', action: 'Try again' };
+    default: return { text: 'Not downloaded yet. It downloads when the module is assigned or opened.', kind: 'warn', action: 'Download now' };
+  }
+}
+
+function packageCard(m) {
+  const st = packageState(m);
+  return `<div class="side-card entry-card pkg-card">
+    <div class="k">Package${m.packageSize ? ` · ${esc(bytes(m.packageSize))}` : ''}</div>
+    <code class="selectable">${esc(m.package)}</code>
+    <div class="pkg-state ${st.kind}">${st.kind === 'busy' ? '<span class="spinner sm"></span>' : st.kind === 'ok' ? icon('check') : icon('alert')}<span>${esc(st.text)}</span></div>
+    ${st.action ? `<button class="btn sm ghost" data-action="download-package" data-id="${esc(m.id)}">${icon('download')} ${esc(st.action)}</button>` : ''}
+  </div>`;
 }
 
 // ---------------------------------------------------------------- course page

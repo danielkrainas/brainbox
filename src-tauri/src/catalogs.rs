@@ -232,6 +232,10 @@ pub async fn refresh(app: &AppHandle, only: Option<&str>) {
 pub fn changed(app: &AppHandle) {
     snapshot_assignments(app);
     crate::packages::prefetch_assigned(app);
+    if state(app).catalogs_loaded.load(std::sync::atomic::Ordering::Relaxed) {
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || crate::packages::prune(&app, false));
+    }
     let _ = app.emit("catalog://changed", ());
 }
 

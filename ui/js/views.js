@@ -191,6 +191,7 @@ export function settingsPage() {
     <section class="set-group"><h2>Storage</h2>
       ${row('Brainbox data', `Profiles, assignments, progress and catalog copies live here.<br><code class="selectable">${esc(c?.dataDir)}</code>`,
         `<button class="btn sm ghost" data-action="open-path" data-which="data">${icon('folder')} Open</button>`)}
+      ${packagesRow(row)}
     </section>
 
     ${syncGroup(row)}
@@ -221,6 +222,18 @@ export function settingsPage() {
       ${row('Built on Toybox', 'Brainbox grew out of Toybox, an open-source launcher for sharing early game builds.')}
     </section>
   </div>`;
+}
+
+/** Settings → Storage: downloaded module packages, and cleaning up. */
+function packagesRow(row) {
+  const s = S.pkgStorage;
+  if (!s) return '';
+  const n = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
+  const desc = s.count || s.unusedCount
+    ? `${n(s.count, 'package')} · ${bytes(s.bytes)}.${s.unusedBytes ? ` ${bytes(s.unusedBytes)} of that is old versions or modules no longer in your catalogs.` : ' All of it is in use.'}`
+    : 'None yet. Modules that ship as a zip are downloaded here so they work offline.';
+  return row('Downloaded modules', `${desc} Unused copies are also removed automatically after catalogs refresh.`,
+    s.unusedBytes ? `<button class="btn sm ghost" data-action="clean-packages">${icon('trash')} Clean up</button>` : '');
 }
 
 /** Settings → Progress sharing (anonymous events to a parent platform). */

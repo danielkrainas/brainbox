@@ -694,6 +694,53 @@ fn record_progress(app: AppHandle, id: String, report: progress::Report) -> Resu
     record(&app, &id, &m, report)
 }
 
+// ---------------------------------------------------------------- packages
+
+/// Each loaded package module's state (downloaded, downloading, failed,
+/// missing), for an admin. Doesn't count as admin activity.
+#[tauri::command]
+async fn get_package_status(app: AppHandle) -> HashMap<String, packages::Status> {
+    if !is_admin_quietly(&app) {
+        return HashMap::new();
+    }
+    tauri::async_runtime::spawn_blocking(move || packages::all_status(&app)).await.unwrap_or_default()
+}
+
+/// Start downloading a module's package now.
+#[tauri::command]
+fn download_package(app: AppHandle, id: String) -> Result<()> {
+    state(&app).require_admin(&app)?;
+    packages::download_now(&app, &id)
+}
+
+/// How much space packages use, and how much is unused.
+#[tauri::command]
+async fn package_storage(app: AppHandle) -> Result<packages::Storage> {
+    state(&app).require_admin(&app)?;
+    tauri::async_runtime::spawn_blocking(move || packages::prune(&app, true)).await.map_err(|e| Error::msg(e.to_string()))
+}
+
+/// Remove unused package copies. Returns what's left.
+#[tauri::command]
+async fn clean_packages(app: AppHandle) -> Result<packages::Storage> {
+    state(&app).require_admin(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        packages::prune(&app, false);
+        packages::prune(&app, true)
+    })
+    .await
+    .map_err(|e| Error::msg(e.to_string()))
+}
+
+/// Whether admin mode is unlocked, without counting as activity.
+fn is_admin_quietly(app: &AppHandle) -> bool {
+    let st = state(app);
+    let timeout = lock_timeout(&st);
+    let mut session = st.session.lock().unwrap();
+    session.expire_if_idle(timeout);
+    matches!(*session, Session::Admin { .. })
+}
+
 /// Progress the signed-in user may see (student id -> module key ->
 /// progress): everyone's for an admin, their own for a student.
 #[tauri::command]
@@ -1118,6 +1165,10 @@ pub fn run() {
             assign_modules,
             unassign_modules,
             get_follows,
+            get_package_status,
+            download_package,
+            package_storage,
+            clean_packages,
             follow_course,
             unfollow_course,
             load_module,

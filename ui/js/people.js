@@ -5,7 +5,7 @@ import { icon } from './icons.js';
 import { S, isFollowing, assignmentsOf, catalogModule, catalogCourse, groupByCourse, source, unavailableReason, multi, progressOf } from './store.js';
 import { esc, hashHue, initials, ago } from './util.js';
 import { art } from './views.js';
-import { TYPES, typeChip, typeIcon } from './modules.js';
+import { TYPES, typeChip, typeIcon, packageState } from './modules.js';
 import { playerScreen } from './player.js';
 
 export const LOCK_CHOICES = [5, 10, 15, 30, 60];
@@ -245,13 +245,16 @@ function assignmentRow(studentId, a) {
   const m = catalogModule(a.id);
   const p = progressOf(studentId, a.id);
   const why = unavailableReason(a);
+  // Packaged modules: say so when it isn't on this computer yet.
+  const pkg = packageState(m);
+  const pkgNote = pkg && pkg.kind !== 'ok' && S.packages[a.id] ? `<br><span class="${pkg.kind === 'err' ? 'warn-text' : 'muted'}">${esc(pkg.kind === 'err' ? 'Download failed. See the module page.' : pkg.text.split('.')[0])}</span>` : '';
   const stats = p ? [p.bestScore != null && `best ${pct(p.bestScore)}${p.attempts > 1 ? ` in ${p.attempts} tries` : ''}`, duration(p.timeSpentSecs), `last opened ${ago(p.lastOpenedAt).toLowerCase()}`].filter(Boolean).map(esc).join(' · ') : '';
   const src = source(a.sourceId);
   const sub = [TYPES[a.type]?.label, m?.subject || a.subject, multi() && src?.name, `assigned ${ago(a.assignedAt).toLowerCase()}`].filter(Boolean).map(esc).join(' · ');
   const title = m ? `<a href="#/module/${encodeURIComponent(a.id)}">${esc(m.title)}</a>` : esc(a.title);
   return `<div class="set-row asg-row${m ? '' : ' off'}">
     ${typeIcon(m || a)}
-    <div class="l"><div class="t">${title}</div><div class="d">${sub}${stats ? `<br>${stats}` : ''}${why ? `<br><span class="warn-text">${esc(why)}</span>` : ''}</div></div>
+    <div class="l"><div class="t">${title}</div><div class="d">${sub}${stats ? `<br>${stats}` : ''}${why ? `<br><span class="warn-text">${esc(why)}</span>` : ''}${pkgNote}</div></div>
     ${progressPill(p)}
     <div class="row-acts"><button class="btn sm ghost" data-action="unassign" data-sid="${esc(studentId)}" data-mid="${esc(a.id)}">Unassign</button></div>
   </div>`;

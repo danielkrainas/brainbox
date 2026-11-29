@@ -882,3 +882,12 @@ body[data-mode="screen"] .nav-arrows { display: none; }
 .choice span span { display: block; color: var(--text-dim); font-size: 13px; margin-top: 2px; }
 .choice.danger .ic { color: var(--danger); }
 .ob-acts .link-btn { align-self: center; }
+
+/* Module packages */
+.pkg-state { display: flex; align-items: flex-start; gap: 8px; margin-top: 10px; font-size: 12.5px; line-height: 1.4; color: var(--text-dim, var(--text-faint)); }
+.pkg-state .ic, .pkg-state .spinner { width: 14px; height: 14px; flex: none; margin-top: 1px; }
+.pkg-state .spinner { border-width: 2px; }
+.pkg-state.ok { color: var(--ok, hsl(150 50% 55%)); }
+.pkg-state.warn { color: var(--warn); }
+.pkg-state.err { color: var(--danger, hsl(0 70% 65%)); }
+.pkg-card .btn { margin-top: 10px; }

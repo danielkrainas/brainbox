@@ -18,6 +18,13 @@
 //!
 //! Assigned modules' packages are fetched in the background
 //! ([`prefetch_assigned`]), so a student can use them without a connection.
+//!
+//! For the admin: [`status`] says whether a package is downloaded,
+//! downloading or failed (`package://changed` when that changes), and
+//! [`prune`] removes copies nothing uses any more: old versions, modules
+//! gone from their catalog, and catalogs that were removed. Packages of a
+//! catalog that's turned off are kept. Pruning runs after catalogs refresh,
+//! and on demand from Settings.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -115,6 +122,180 @@ fn cache_key(m: &Module, pkg: &Package, loc: &Location) -> String {
     hex::encode(hasher.finalize())[..32].to_string()
 }
 
+/// A package's state, for the admin.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum Status {
+    /// Unpacked; `bytes` on disk.
+    Ready { bytes: u64 },
+    Missing,
+    Downloading { done: u64, total: Option<u64> },
+    Failed { error: String },
+}
+
+/// Downloads in progress and failed ones, by module key. Ready/missing
+/// come from the disk.
+fn live() -> &'static Mutex<HashMap<String, Status>> {
+    static LIVE: OnceLock<Mutex<HashMap<String, Status>>> = OnceLock::new();
+    LIVE.get_or_init(Default::default)
+}
+
+fn set_live(app: &AppHandle, key: &str, s: Option<Status>) {
+    {
+        let mut l = live().lock().unwrap();
+        match s {
+            Some(s) => l.insert(key.to_string(), s),
+            None => l.remove(key),
+        };
+    }
+    let _ = app.emit("package://changed", key);
+}
+
+/// Total size of the files under `p`.
+fn dir_size(p: &Path) -> u64 {
+    let Ok(rd) = std::fs::read_dir(p) else { return 0 };
+    rd.flatten()
+        .map(|e| match e.file_type() {
+            Ok(t) if t.is_dir() => dir_size(&e.path()),
+            Ok(t) if t.is_file() => e.metadata().map_or(0, |m| m.len()),
+            _ => 0,
+        })
+        .sum()
+}
+
+/// The state of a module's package (`None`: it has no package).
+pub fn status(app: &AppHandle, key: &str) -> Option<Status> {
+    let st = state(app);
+    let (m, base) = st.module_and_base(key)?;
+    let pkg = m.package.as_ref()?;
+    if let Some(s @ Status::Downloading { .. }) = live().lock().unwrap().get(key) {
+        return Some(s.clone());
+    }
+    let (sid, _) = crate::util::split_key(key)?;
+    if let Ok(loc) = Location::parse(&pkg.url, Some(&base)) {
+        let dir = module_dir(&st.paths.cache, sid, &m.id).join(cache_key(&m, pkg, &loc));
+        if dir.is_dir() {
+            return Some(Status::Ready { bytes: dir_size(&dir) });
+        }
+    }
+    Some(live().lock().unwrap().get(key).cloned().unwrap_or(Status::Missing))
+}
+
+/// Every loaded package module's state, by key.
+pub fn all_status(app: &AppHandle) -> HashMap<String, Status> {
+    let keys: Vec<String> = state(app).all_modules().into_iter().filter(|(_, m)| m.package.is_some()).map(|(k, _)| k).collect();
+    keys.into_iter().filter_map(|k| Some((k.clone(), status(app, &k)?))).collect()
+}
+
+/// Download (if needed) one module's package in the background; the
+/// outcome shows in [`status`].
+pub fn download_now(app: &AppHandle, key: &str) -> Result<()> {
+    let st = state(app);
+    let (m, base) = st.module_and_base(key).ok_or_else(|| Error::msg("That module isn't in your catalogs any more."))?;
+    let pkg = m.package.clone().ok_or_else(|| Error::msg("That module has no package."))?;
+    let loc = Location::parse(&pkg.url, Some(&base))?;
+    let sid = crate::util::split_key(key).map(|(s, _)| s.to_string()).unwrap_or_default();
+    let (app, key) = (app.clone(), key.to_string());
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = ensure(&app, &key, &sid, &m, &pkg, &loc).await {
+            log::warn!("package {key}: {e}");
+        }
+    });
+    Ok(())
+}
+
+/// What's on disk: all packages, and the part [`prune`] would remove.
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Storage {
+    pub count: usize,
+    pub bytes: u64,
+    pub unused_count: usize,
+    pub unused_bytes: u64,
+}
+
+/// Remove (or with `dry_run`, just measure) package copies nothing uses:
+/// see the module docs. Modules being downloaded are skipped. Only runs
+/// once catalogs have loaded, so a slow start doesn't look like "gone".
+pub fn prune(app: &AppHandle, dry_run: bool) -> Storage {
+    let st = state(app);
+    let root = st.paths.cache.join("packages");
+    let loaded = st.catalogs_loaded.load(Ordering::Relaxed);
+    let known: HashSet<String> = st.sources.lock().unwrap().sources.iter().map(|s| s.id.clone()).collect();
+    // source id -> (module id -> current cache key, or None without a package)
+    let mut current: HashMap<String, HashMap<String, Option<String>>> = HashMap::new();
+    {
+        let cats = st.catalogs.read().unwrap();
+        for (sid, cs) in cats.iter() {
+            let Some(c) = cs.catalog.as_ref() else { continue };
+            let mods = c
+                .modules
+                .iter()
+                .map(|m| {
+                    let k = m.package.as_ref().and_then(|p| Some(cache_key(m, p, &Location::parse(&p.url, Some(&cs.location)).ok()?)));
+                    (m.id.clone(), k)
+                })
+                .collect();
+            current.insert(sid.clone(), mods);
+        }
+    }
+    let gone = |sid: &str| loaded && !known.contains(sid);
+    let out = sweep(&root, &gone, &current, dry_run);
+    if !dry_run && out.unused_bytes > 0 {
+        log::info!("packages: removed {} unused copies ({} bytes)", out.unused_count, out.unused_bytes);
+    }
+    out
+}
+
+/// [`prune`] over a packages folder. `gone(sourceId)`: the catalog was
+/// removed. `current`: loaded catalogs' modules and their current cache key.
+fn sweep(root: &Path, gone: &dyn Fn(&str) -> bool, current: &HashMap<String, HashMap<String, Option<String>>>, dry_run: bool) -> Storage {
+    let mut out = Storage::default();
+    let Ok(sources) = std::fs::read_dir(root) else { return out };
+    for sdir in sources.flatten() {
+        let sid = sdir.file_name().to_string_lossy().to_string();
+        let gone_source = gone(&sid);
+        let cat = current.get(&sid);
+        let Ok(mods) = std::fs::read_dir(sdir.path()) else { continue };
+        for mdir in mods.flatten() {
+            let mid = mdir.file_name().to_string_lossy().to_string();
+            // Turned off or not loaded yet: keep everything.
+            let keep_all = !gone_source && cat.is_none();
+            let lock = lock_for(&mdir.path());
+            let Ok(_guard) = lock.try_lock() else { continue };
+            let want = if gone_source { None } else { cat.and_then(|c| c.get(&mid)).cloned().flatten() };
+            let Ok(copies) = std::fs::read_dir(mdir.path()) else { continue };
+            for e in copies.flatten() {
+                let name = e.file_name().to_string_lossy().to_string();
+                let p = e.path();
+                let is_dir = p.is_dir();
+                let b = if is_dir { dir_size(&p) } else { e.metadata().map_or(0, |m| m.len()) };
+                let keep = keep_all || want.as_ref().is_some_and(|k| name == *k || name == format!("{k}.zip"));
+                if keep {
+                    out.bytes += b;
+                    out.count += usize::from(is_dir);
+                    continue;
+                }
+                out.unused_count += usize::from(is_dir);
+                out.unused_bytes += b;
+                if dry_run {
+                    out.bytes += b;
+                    out.count += usize::from(is_dir);
+                } else {
+                    let _ = if is_dir { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+                }
+            }
+            if !dry_run {
+                let _ = std::fs::remove_dir(mdir.path()); // only if now empty
+            }
+        }
+        if !dry_run {
+            let _ = std::fs::remove_dir(sdir.path());
+        }
+    }
+    out
+}
+
 /// One download/unpack per package at a time.
 fn lock_for(dir: &Path) -> Arc<tokio::sync::Mutex<()>> {
     static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
@@ -146,6 +327,7 @@ impl Sink<'_> {
     fn emit(&mut self, force: bool) {
         if force || self.last.elapsed() > Duration::from_millis(200) {
             self.last = Instant::now();
+            live().lock().unwrap().insert(self.p.id.clone(), Status::Downloading { done: self.p.done, total: self.p.total });
             let _ = self.app.emit("package://progress", self.p.clone());
         }
     }
@@ -179,6 +361,20 @@ fn sha256_file(path: &Path) -> Result<String> {
 /// it first if needed. `key` is the module's `<sourceId>:<moduleId>`.
 pub async fn ensure(app: &AppHandle, key: &str, source_id: &str, m: &Module, pkg: &Package, loc: &Location) -> Result<PathBuf> {
     let st = state(app);
+    let out = module_dir(&st.paths.cache, source_id, &m.id).join(cache_key(m, pkg, loc));
+    if out.is_dir() {
+        return Ok(out);
+    }
+    let res = fetch(app, key, source_id, m, pkg, loc).await;
+    match &res {
+        Ok(_) => set_live(app, key, None),
+        Err(e) => set_live(app, key, Some(Status::Failed { error: e.to_string() })),
+    }
+    res
+}
+
+async fn fetch(app: &AppHandle, key: &str, source_id: &str, m: &Module, pkg: &Package, loc: &Location) -> Result<PathBuf> {
+    let st = state(app);
     let dir = module_dir(&st.paths.cache, source_id, &m.id);
     let ck = cache_key(m, pkg, loc);
     let out = dir.join(&ck);
@@ -191,6 +387,7 @@ pub async fn ensure(app: &AppHandle, key: &str, source_id: &str, m: &Module, pkg
         return Ok(out);
     }
     std::fs::create_dir_all(&dir)?;
+    set_live(app, key, Some(Status::Downloading { done: 0, total: pkg.size }));
     let never = AtomicBool::new(false);
 
     // Get the zip onto disk (a local one is used where it is).
@@ -248,7 +445,6 @@ pub async fn ensure(app: &AppHandle, key: &str, source_id: &str, m: &Module, pkg
         }
     }
     log::info!("package {key}: ready");
-    let _ = app.emit("package://ready", key);
     Ok(out)
 }
 
@@ -324,6 +520,39 @@ mod tests {
         assert!(bad(r#"{"id":"a","title":"A","type":"html","entry":"/x.html","package":"a.zip"}"#), "absolute entry");
         assert!(bad(r#"{"id":"a","title":"A","type":"external","entry":"x.html","package":"a.zip"}"#), "external");
         assert!(bad(r#"{"id":"a","title":"A","type":"html","entry":"x.html","package":" "}"#), "blank url");
+    }
+
+    #[test]
+    fn sweeps_unused_copies() {
+        let root = std::env::temp_dir().join(format!("bb-sweep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let put = |rel: &str, n: usize| {
+            let p = root.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, vec![0u8; n]).unwrap();
+        };
+        put("s1/keep/cur/index.html", 10);
+        put("s1/keep/old/index.html", 20); // an old version
+        put("s1/keep/cur.zip", 5); // partial download of the current one: kept
+        put("s1/dropped/k/index.html", 30); // module no longer in the catalog
+        put("s1/nopkg/k/index.html", 40); // module no longer has a package
+        put("off/m/k/index.html", 50); // catalog turned off: kept
+        put("gone/m/k/index.html", 60); // catalog removed
+        let current = HashMap::from([(
+            "s1".to_string(),
+            HashMap::from([("keep".to_string(), Some("cur".to_string())), ("nopkg".to_string(), None)]),
+        )]);
+        let gone = |s: &str| s == "gone";
+
+        let dry = sweep(&root, &gone, &current, true);
+        assert_eq!((dry.count, dry.bytes, dry.unused_count, dry.unused_bytes), (6, 215, 4, 150));
+        assert!(root.join("s1/keep/old").exists(), "dry run removes nothing");
+
+        let after = sweep(&root, &gone, &current, false);
+        assert_eq!((after.count, after.bytes, after.unused_count, after.unused_bytes), (2, 65, 4, 150));
+        assert!(root.join("s1/keep/cur").exists() && root.join("s1/keep/cur.zip").exists() && root.join("off/m/k").exists());
+        assert!(!root.join("s1/keep/old").exists() && !root.join("s1/dropped").exists() && !root.join("s1/nopkg").exists() && !root.join("gone").exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

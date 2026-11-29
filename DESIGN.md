@@ -83,7 +83,9 @@ publish: a parent, a tutor, a co-op or a curriculum author.
     downloaded once (resumable, optional sha256), unpacked with zip-slip
     protection into the cache, and served from there, confined to the zip's top
     level. Assigned modules' packages are fetched in the background, so they
-    work offline.
+    work offline. Unused copies (old versions, modules gone from their catalog,
+    removed catalogs; not turned-off ones) are pruned after catalog refreshes
+    and from Settings. The admin sees each package's state on its module page.
 - **Articles:** Markdown is rendered with pulldown-cmark, and all article HTML is
   sanitised with ammonia before it enters the app's page.
 - **Quizzes:** the player gets questions without answers, and the backend scores a

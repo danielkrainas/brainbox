@@ -5,7 +5,7 @@ import * as P from './people.js';
 import * as M from './modules.js';
 import * as PL from './player.js';
 import * as D from './dashboard.js';
-import { applyTheme, accentVars, esc } from './util.js';
+import { applyTheme, accentVars, esc, bytes } from './util.js';
 
 const T = window.__TAURI__;
 const invoke = T.core.invoke;
@@ -415,7 +415,10 @@ function scheduleRender() {
 
 function onRoute() {
   S.route = parseRoute();
-  if (S.route.name === 'settings' && isAdmin()) invoke('get_sync_status').then((s) => { S.sync = s; scheduleRender(); }).catch(() => {});
+  if (S.route.name === 'settings' && isAdmin()) {
+    invoke('get_sync_status').then((s) => { S.sync = s; scheduleRender(); }).catch(() => {});
+    invoke('package_storage').then((s) => { S.pkgStorage = s; scheduleRender(); }).catch(() => {});
+  }
   S.menuOpen = null;
   render({ enter: true });
   if (S.route.name === 'news' && !S.news.length && !S.newsLoading) loadNews();
@@ -457,6 +460,7 @@ async function loadSession() {
   S.assignments = await invoke('get_assignments');
   S.follows = await invoke('get_follows');
   S.progress = await invoke('get_progress');
+  loadPackages();
   if (wasAdmin && !isAdmin()) closeOverlay?.();
   if (S.player && (S.player.preview ? !isAdmin() : S.session.kind !== 'student')) closePlayer();
   if (!wasAdmin && isAdmin()) {
@@ -478,7 +482,20 @@ async function loadCatalog(refresh, sourceId = null) {
     S.catalogLoading = false;
   }
   applyBranding();
+  loadPackages();
   scheduleRender();
+}
+
+/** Admin: every package module's download state. */
+let pkgTimer = null;
+function loadPackages() {
+  clearTimeout(pkgTimer);
+  pkgTimer = setTimeout(async () => {
+    if (!isAdmin()) { S.packages = {}; return; }
+    S.packages = await invoke('get_package_status').catch(() => S.packages);
+    if (S.route.name === 'settings') S.pkgStorage = await invoke('package_storage').catch(() => S.pkgStorage);
+    scheduleRender();
+  }, 150);
 }
 
 async function loadNews() {
@@ -822,6 +839,19 @@ const actions = {
     }
     if (add.length || remove.length) toast({ title: 'Assignments saved', sub: c.title, kind: 'ok', ms: 3000 });
   },
+  /** Module page: download a module's package now (or retry). */
+  async 'download-package'({ id }) {
+    await call('download_package', { id });
+    S.packages = { ...S.packages, [id]: { state: 'downloading', done: 0, total: catalogModule(id)?.packageSize ?? null } };
+    render();
+  },
+  /** Settings: remove package copies nothing uses. */
+  async 'clean-packages'() {
+    const before = S.pkgStorage?.unusedBytes || 0;
+    S.pkgStorage = await call('clean_packages');
+    toast({ title: 'Cleaned up', sub: `Freed ${bytes(before)}.`, kind: 'ok', ms: 3000 });
+    render();
+  },
   /** Student page: stop a student following a course (keeps its modules). */
   async 'unfollow-course'({ sid, cid }) {
     await call('unfollow_course', { studentIds: [sid], courseId: cid });
@@ -1162,10 +1192,11 @@ listen('progress://changed', async () => {
   scheduleRender();
 });
 listen('package://progress', ({ payload: p }) => {
-  if (S.player?.id !== p.id || S.player.content) return;
-  S.player = { ...S.player, download: { done: p.done, total: p.total } };
+  if (isAdmin()) S.packages = { ...S.packages, [p.id]: { state: 'downloading', done: p.done, total: p.total } };
+  if (S.player?.id === p.id && !S.player.content) S.player = { ...S.player, download: { done: p.done, total: p.total } };
   scheduleRender();
 });
+listen('package://changed', () => loadPackages());
 listen('assignments://changed', async () => {
   S.assignments = await invoke('get_assignments');
   S.follows = await invoke('get_follows');

@@ -28,6 +28,10 @@ export const S = {
   // studentId -> [{ id (`<sourceId>:<courseId>`), sourceId, courseId, catalogUrl, followedAt, title, seen[] }]
   // Followed courses: their new modules get assigned automatically.
   follows: {},
+  // Admin only: module key -> package state { state: 'ready'|'missing'|'downloading'|'failed', bytes?, done?, total?, error? }
+  packages: {},
+  // Admin only, Settings: { count, bytes, unusedCount, unusedBytes }
+  pkgStorage: null,
   // The module player: { id, preview, content? } (content: load_module's result)
   player: null,
   // studentId -> moduleId -> { status: 'inProgress'|'completed', progress, bestScore, lastScore, attempts, timeSpentSecs, lastOpenedAt, completedAt, ... }
