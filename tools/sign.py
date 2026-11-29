@@ -6,7 +6,7 @@
     python3 tools/sign.py verify dist/version.json --public <base64 key>
 
 `keygen` writes the private key (keep it secret: anyone who has it can push a
-launcher update to your players) and prints the public key, which goes into
+Brainbox update to your users) and prints the public key, which goes into
 launcher.json as "updatePublicKey". `sign` writes `version.json.sig` next to
 the manifest; upload it with version.json. A launcher with updatePublicKey set
 refuses any version.json without a valid signature.

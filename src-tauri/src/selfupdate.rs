@@ -25,7 +25,7 @@
 //!   (or merely different, if `allowDowngrade` is set — for pulling a bad
 //!   release).
 //! * If the running launcher is older than `minimumVersion` the update is
-//!   *required*: games can't be installed or launched until it's applied.
+//!   *required*: modules can't be opened until it's applied.
 //! * The build is picked by `"<os>-<arch>"`, then `"<os>"`. No entry means no
 //!   update for that platform.
 //! * `sha256` is mandatory: the launcher never replaces itself with
@@ -42,7 +42,7 @@
 //! valid Ed25519 signature in `version.json.sig` (base64, made by
 //! `tools/sign.py`). Since the manifest carries each build's sha256, that
 //! covers the builds too: someone who can change files on the update host,
-//! but doesn't have the signing key, can't push a launcher to players.
+//! but doesn't have the signing key, can't push a build to users.
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -197,7 +197,7 @@ pub struct Status {
     pub page: Option<String>,
     /// The running launcher is below minimumVersion.
     pub required: bool,
-    /// Games are locked until the update is installed: it's required and the
+    /// Modules are locked until the update is installed: it's required and the
     /// user has a way forward (self-update works, or there's a download page).
     pub enforced: bool,
     /// Why this install can't update itself (no build for this platform,
@@ -265,13 +265,13 @@ pub fn status(app: &AppHandle) -> Status {
     state(app).updater.lock().unwrap().status.clone()
 }
 
-/// True when the launcher must be updated before games can be used.
-pub fn blocks_games(app: &AppHandle) -> bool {
+/// True when Brainbox must be updated before modules can be opened.
+pub fn blocks_modules(app: &AppHandle) -> bool {
     state(app).updater.lock().unwrap().status.enforced
 }
 
 pub fn require_current(app: &AppHandle) -> Result<()> {
-    if blocks_games(app) {
+    if blocks_modules(app) {
         return Err(Error::msg("Brainbox is out of date. Install the update first (Settings → Updates)."));
     }
     Ok(())

@@ -15,7 +15,7 @@ patterns. Update it as slices land.
 | 5 | Admin progress dashboard (all / per student, expandable detail, empty states) | **done** |
 | 6 | Remove game-only code: installer, runner, library, game UI, `tools/publish.py` | **done** |
 | 7 | Backup export/restore of the local store; optional anonymous progress events to a configured endpoint | **done** |
-| — | Docs pass: README, DESIGN.md, tools/*.py, release workflow artefact names | next |
+| — | Docs pass: README, DESIGN.md, tools/*.py, release workflow artefact names | **done** |
 
 ## Local data (app data dir, `dev.brainbox.app`)
 

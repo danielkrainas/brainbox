@@ -96,7 +96,7 @@ moves around our planet in a never-ending loop called the <strong>water cycle</s
 </ol>
 """
 
-# Draft quiz format (finalised with the module runtime).
+# Quiz format: see README.md (Module types) and src-tauri/src/quiz.rs.
 FRACTIONS_QUIZ = {
     "title": "Fractions check",
     "shuffle": False,
@@ -133,7 +133,7 @@ FRACTIONS_QUIZ = {
     ],
 }
 
-# Draft runtime API: a sandboxed module reports with postMessage to the shell.
+# HTML module API: a sandboxed module reports to the shell with postMessage.
 SHAPES_HTML = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Shape sorter</title>
 <style>

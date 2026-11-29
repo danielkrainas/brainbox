@@ -1,4 +1,4 @@
-# Builds the launcher for Linux, Windows and macOS.
+# Builds Brainbox for Linux, Windows and macOS.
 #
 # * Push a tag like `v0.2.0` (matching "version" in src-tauri/tauri.conf.json)
 #   to build everything and create a *draft* GitHub release with the installers,
@@ -7,10 +7,10 @@
 # * Run it manually (Actions → Release → Run workflow) to just build and
 #   download the artifacts, without a release.
 #
-# Once a release is published, launchers built with
+# Once a release is published, Brainbox builds with
 #   "updateUrl": "https://github.com/<owner>/<repo>/releases/latest/download/version.json"
 # pick it up automatically. With the LAUNCHER_SIGNING_KEY secret set
-# (tools/sign.py keygen), version.json is signed for launchers that have
+# (tools/sign.py keygen), version.json is signed for builds that have
 # "updatePublicKey".
 
 name: Release

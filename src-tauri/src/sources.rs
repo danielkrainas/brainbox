@@ -2,7 +2,7 @@
 //!
 //! The `catalogUrl` from launcher.json becomes a pinned source (`fromConfig`)
 //! whose URL keeps following the config, so a single-catalog build behaves
-//! exactly as before. Players can add more catalogs from Settings or through a
+//! exactly as before. Admins can add more catalogs from Settings or through a
 //! `brainbox://add?url=…` link; each is fetched, cached and refreshed on its own.
 
 use std::path::Path;
@@ -21,7 +21,8 @@ pub const CONFIG_SOURCE_ID: &str = "default";
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Source {
-    /// Stable id; also the folder games from this source install into.
+    /// Stable id; also names this source's cache folder and prefixes its
+    /// module keys (`<id>:<moduleId>`).
     pub id: String,
     /// The catalog location (URL or local path), as given.
     pub url: String,
@@ -187,7 +188,7 @@ impl SourceList {
     pub fn sync_config(&mut self, config_url: Option<&str>) -> (bool, Option<String>) {
         let Some(url) = config_url else {
             // No catalog in the config any more: keep the source, but as an
-            // ordinary one the player can manage.
+            // ordinary one the admin can manage.
             let mut changed = false;
             for s in self.sources.iter_mut().filter(|s| s.from_config) {
                 s.from_config = false;
@@ -200,13 +201,13 @@ impl SourceList {
                 return (false, None);
             }
             // The config was pointed somewhere else. Like before multi-catalog
-            // support, the same library follows it.
+            // support, the same assignments and progress follow it.
             s.url = url.to_string();
             (s.etag, s.last_modified, s.fetched_at) = (None, None, None);
             return (true, Some(s.id.clone()));
         }
         if let Some(i) = self.find_url(url).map(|s| s.id.clone()).and_then(|id| self.sources.iter().position(|s| s.id == id)) {
-            // The player already added this catalog themselves.
+            // The admin already added this catalog themselves.
             self.sources[i].from_config = true;
             let s = self.sources.remove(i);
             self.sources.insert(0, s);

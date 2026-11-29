@@ -205,7 +205,7 @@ impl ModuleView {
     }
 }
 
-/// A module's key across catalogs. Same shape as library game keys.
+/// A module's key across catalogs: `<sourceId>:<moduleId>`.
 pub fn key(source_id: &str, module_id: &str) -> String {
     crate::util::key(source_id, module_id)
 }
